@@ -99,7 +99,7 @@ object CoreLauncher {
             if (name.isEmpty()) continue
             val sizeField = header.copyOfRange(124, 136).toString(Charsets.US_ASCII)
                 .trim()
-            val size = sizeField.toLongOrNull()?.let { parseOctal(it) } ?: 0L
+            val size = parseOctal(sizeField)
             if (match(name)) {
                 val buf = ByteArray(minOf(size.toInt(), 8192).coerceAtLeast(1))
                 var remaining = size
