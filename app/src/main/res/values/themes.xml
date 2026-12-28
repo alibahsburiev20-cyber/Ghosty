@@ -1,0 +1,16 @@
+<resources>
+    <style name="Theme.Ghosty.Splash" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash</item>
+        <item name="android:statusBarColor">@color/ghosty_bg</item>
+        <item name="android:navigationBarColor">@color/ghosty_bg</item>
+        <item name="colorPrimary">@color/ghosty_primary</item>
+    </style>
+
+    <style name="Theme.Ghosty" parent="Theme.MaterialComponents.NoActionBar">
+        <item name="android:colorBackground">@color/ghosty_bg</item>
+        <item name="android:statusBarColor">@color/ghosty_bg</item>
+        <item name="android:navigationBarColor">@color/ghosty_bg</item>
+        <item name="colorPrimary">@color/ghosty_primary</item>
+        <item name="colorAccent">@color/ghosty_accent</item>
+    </style>
+</resources>

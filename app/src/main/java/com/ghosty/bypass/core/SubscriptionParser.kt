@@ -1,0 +1,155 @@
+package com.ghosty.bypass.core
+
+import java.util.Base64
+
+/**
+ * Parses proxy subscriptions into [ProxyConfig]s.
+ *
+ * Handles the formats commonly found in public RU subscriptions (igareck et al.):
+ *  - raw URI lines: vless://, vmess://, ss://, trojan://
+ *  - a whole subscription wrapped in base64 (newline-joined URIs)
+ *  - vmess:// with a base64-encoded JSON body
+ *
+ * Pure Kotlin, JVM-testable.
+ */
+object SubscriptionParser {
+
+    fun parse(text: String): List<ProxyConfig> {
+        if (text.isBlank()) return emptyList()
+        val trimmed = text.trim()
+        val decoded = safeDecodeBase64(trimmed)
+        val source = if (decoded != null && looksLikeConfigs(decoded)) decoded else trimmed
+        return source.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapNotNull { parseLine(it) }
+    }
+
+    private fun parseLine(line: String): ProxyConfig? = when {
+        line.startsWith("vless://") -> parseVless(line)
+        line.startsWith("vmess://") -> parseVmess(line)
+        line.startsWith("ss://") -> parseShadowsocks(line)
+        line.startsWith("trojan://") -> parseTrojan(line)
+        else -> null
+    }
+
+    private fun parseVless(line: String): ProxyConfig? {
+        val withoutScheme = line.removePrefix("vless://")
+        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "vless"
+        val noName = withoutScheme.substringBeforeLast('#')
+        val query = noName.substringAfter('?', "")
+        val authority = noName.substringBefore('?')
+        val uuid = authority.substringBefore('@')
+        val hostPort = authority.substringAfter('@')
+        val server = hostPort.substringBefore(':')
+        val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        return ProxyConfig(
+            id = "vless-$uuid-$server-$port",
+            protocol = ProxyConfig.Protocol.VLESS,
+            name = name,
+            server = server,
+            port = port,
+            uuid = uuid,
+            sni = queryParam(query, "sni"),
+            security = queryParam(query, "security"),
+            network = queryParam(query, "type"),
+            raw = line
+        )
+    }
+
+    private fun parseVmess(line: String): ProxyConfig? {
+        val b64 = line.removePrefix("vmess://")
+        val json = safeDecodeBase64(b64) ?: return null
+        val server = jsonField(json, "add") ?: return null
+        val port = jsonField(json, "port")?.toIntOrNull() ?: return null
+        val id = jsonField(json, "id") ?: return null
+        val name = jsonField(json, "ps") ?: "vmess"
+        return ProxyConfig(
+            id = "vmess-$id-$server-$port",
+            protocol = ProxyConfig.Protocol.VMESS,
+            name = name,
+            server = server,
+            port = port,
+            uuid = id,
+            sni = jsonField(json, "sni"),
+            network = jsonField(json, "net"),
+            raw = line
+        )
+    }
+
+    private fun parseShadowsocks(line: String): ProxyConfig? {
+        val withoutScheme = line.removePrefix("ss://")
+        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "ss"
+        val noName = withoutScheme.substringBeforeLast('#')
+        val authority = noName.substringBefore('?')
+        val at = authority.indexOf('@')
+        val (method, pass) = if (at >= 0) {
+            val userinfo = authority.substring(0, at)
+            val decoded = safeDecodeBase64(userinfo) ?: userinfo
+            val (m, p) = decoded.split(':', limit = 2)
+            m to p
+        } else {
+            val (m, rest) = authority.split(':', limit = 2)
+            val hp = rest.substringBefore('@')
+            val (_, p) = hp.split(':', limit = 2)
+            m to p
+        }
+        val hostPort = if (at >= 0) authority.substring(at + 1) else authority.substringAfter('@')
+        val server = hostPort.substringBefore(':')
+        val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        return ProxyConfig(
+            id = "ss-$method-$server-$port",
+            protocol = ProxyConfig.Protocol.SHADOWSOCKS,
+            name = name,
+            server = server,
+            port = port,
+            password = pass,
+            security = method,
+            raw = line
+        )
+    }
+
+    private fun parseTrojan(line: String): ProxyConfig? {
+        val withoutScheme = line.removePrefix("trojan://")
+        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "trojan"
+        val noName = withoutScheme.substringBeforeLast('#')
+        val authority = noName.substringBefore('?')
+        val at = authority.indexOf('@')
+        if (at < 0) return null
+        val pass = authority.substring(0, at)
+        val hostPort = authority.substring(at + 1)
+        val server = hostPort.substringBefore(':')
+        val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        return ProxyConfig(
+            id = "trojan-$pass-$server-$port",
+            protocol = ProxyConfig.Protocol.TROJAN,
+            name = name,
+            server = server,
+            port = port,
+            password = pass,
+            raw = line
+        )
+    }
+
+    private fun queryParam(query: String, key: String): String? =
+        query.split('&').firstOrNull { it.substringBefore('=') == key }?.substringAfter('=')
+
+    private fun jsonField(json: String, key: String): String? {
+        val regex = """"$key"\s*:\s*"([^"]*)"""".toRegex()
+        return regex.find(json)?.groupValues?.get(1)
+    }
+
+    private fun looksLikeConfigs(text: String): Boolean =
+        text.lines().any { l ->
+            val t = l.trim()
+            t.startsWith("vless://") || t.startsWith("vmess://") ||
+                t.startsWith("ss://") || t.startsWith("trojan://")
+        }
+
+    private fun safeDecodeBase64(s: String): String? = runCatching {
+        val norm = s.replace(" ", "").replace("\n", "").replace("\r", "")
+        val bytes = runCatching { Base64.getDecoder().decode(norm) }
+            .getOrElse { Base64.getUrlDecoder().decode(norm) }
+        bytes.toString(Charsets.UTF_8)
+    }.getOrNull()
+}

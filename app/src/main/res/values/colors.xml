@@ -1,0 +1,7 @@
+<resources>
+    <color name="ghosty_bg">#0B1020</color>
+    <color name="ghosty_primary">#22D3EE</color>
+    <color name="ghosty_accent">#7C3AED</color>
+    <color name="ghosty_surface">#121A2E</color>
+    <color name="ghosty_text">#E5E7EB</color>
+</resources>
