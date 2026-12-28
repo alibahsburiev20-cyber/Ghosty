@@ -53,7 +53,7 @@ class GhostyVpnService : VpnService() {
         return START_STICKY
     }
 
-    private fun establishTunnel(): ParcelFileDescriptor =
+    private fun establishTunnel(): ParcelFileDescriptor? =
         Builder()
             .setSession("Ghosty")
             .addAddress("172.19.0.2", 30)
