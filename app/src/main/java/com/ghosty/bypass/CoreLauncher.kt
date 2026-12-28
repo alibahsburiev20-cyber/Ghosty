@@ -51,10 +51,11 @@ object CoreLauncher {
                     tmp.outputStream().use { out -> input.copyTo(out) }
                 }
                 GZIPInputStream(tmp.inputStream().buffered()).use { gz ->
-                    extractTarEntry(gz, "sing-box") { name ->
+                    val match: (String) -> Boolean = { name ->
                         // name looks like "sing-box-1.8.0-android-$abi/sing-box"
-                        name.substringAfterLast('/').equals("sing-box", true)
-                    }?.let { extracted ->
+                        name.substringAfterLast('/') == "sing-box"
+                    }
+                    extractTarEntry(gz, "sing-box", match)?.let { extracted ->
                         extracted.copyTo(bin, overwrite = true)
                     }
                 }
