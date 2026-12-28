@@ -73,15 +73,23 @@ jobs:
           name: ghosty-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
-      - name: Publish test log to ci-diagnostics branch
+      - name: Publish logs to run summary (diagnostics)
         if: failure()
         run: |
-          set +e
-          git config user.email "ci@ghosty.local"
-          git config user.name "Ghosty CI"
-          git checkout -B ci-diagnostics
-          cp gradle-tests.log ghosty-ci-tests.log 2>/dev/null || true
-          git add ghosty-ci-tests.log
-          git commit -m "CI: failing unit-test log ($(date -u +%FT%TZ))" || true
-          git push --force origin ci-diagnostics
-          echo "diagnostics pushed to ci-diagnostics branch"
+          {
+            echo "## :mag: Ghosty CI — failing step log"
+            echo
+            if [ -f gradle-tests.log ]; then
+              echo "### Unit test log (\`testDebugUnitTest\`)"
+              echo '```'
+              cat gradle-tests.log
+              echo '```'
+            fi
+            if [ -f gradle-build.log ]; then
+              echo
+              echo "### Build log (\`assembleDebug\`)"
+              echo '```'
+              cat gradle-build.log
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
