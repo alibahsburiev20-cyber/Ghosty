@@ -56,6 +56,8 @@ jobs:
           $GRADLE testDebugUnitTest --no-daemon --stacktrace > gradle-tests.log 2>&1
           TEST_EXIT=$?
           cat gradle-tests.log
+          grep -nE "e: |error:|FAILED|Execution failed|What went wrong|Caused by:|BUILD FAILED|Task .* FAILED|Tests run" gradle-tests.log \
+            | tail -n 40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $TEST_EXIT
 
       - name: Build debug APK
@@ -64,6 +66,8 @@ jobs:
           $GRADLE assembleDebug --no-daemon --stacktrace > gradle-build.log 2>&1
           BUILD_EXIT=$?
           cat gradle-build.log
+          grep -nE "e: |error:|FAILED|Execution failed|What went wrong|Caused by:|BUILD FAILED|Task .* FAILED" gradle-build.log \
+            | tail -n 40 | while IFS= read -r l; do echo "::error::$l"; done
           exit $BUILD_EXIT
 
       - name: Upload APK artifact
@@ -72,24 +76,3 @@ jobs:
         with:
           name: ghosty-debug-apk
           path: app/build/outputs/apk/debug/*.apk
-
-      - name: Publish logs to run summary (diagnostics)
-        if: failure()
-        run: |
-          {
-            echo "## :mag: Ghosty CI — failing step log"
-            echo
-            if [ -f gradle-tests.log ]; then
-              echo "### Unit test log (\`testDebugUnitTest\`)"
-              echo '```'
-              cat gradle-tests.log
-              echo '```'
-            fi
-            if [ -f gradle-build.log ]; then
-              echo
-              echo "### Build log (\`assembleDebug\`)"
-              echo '```'
-              cat gradle-build.log
-              echo '```'
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
