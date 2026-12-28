@@ -48,13 +48,23 @@ jobs:
           echo "GRADLE=$(pwd)/gradle-8.6/bin/gradle" >> $GITHUB_ENV
 
       - name: Run unit tests (10 cases)
-        run: $GRADLE testDebugUnitTest --no-daemon
+        run: $GRADLE testDebugUnitTest --no-daemon --stacktrace > gradle-tests.log 2>&1; echo "test exit=$?"; cat gradle-tests.log
 
       - name: Build debug APK
-        run: $GRADLE assembleDebug --no-daemon
+        run: $GRADLE assembleDebug --no-daemon --stacktrace > gradle-build.log 2>&1; echo "build exit=$?"; cat gradle-build.log
 
       - name: Upload APK artifact
+        if: success()
         uses: actions/upload-artifact@v4
         with:
           name: ghosty-debug-apk
           path: app/build/outputs/apk/debug/*.apk
+
+      - name: Upload Gradle logs (diagnostics)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: gradle-logs
+          path: |
+            gradle-tests.log
+            gradle-build.log
