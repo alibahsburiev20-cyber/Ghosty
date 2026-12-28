@@ -41,6 +41,9 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" \
             "platform-tools" "platforms;android-34" "build-tools;34.0.0"
 
+      - name: Point Gradle at the SDK
+        run: echo "sdk.dir=$ANDROID_HOME" > local.properties
+
       - name: Provision Gradle
         run: |
           curl -sL https://services.gradle.org/distributions/gradle-8.6-bin.zip -o gradle.zip
@@ -70,26 +73,15 @@ jobs:
           name: ghosty-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
-      - name: Publish test log to issue (diagnostics)
+      - name: Publish test log to ci-diagnostics branch
         if: failure()
         run: |
-          {
-            echo "### Ghosty CI — unit test log"
-            echo
-            echo '```'
-            cat gradle-tests.log
-            echo '```'
-          } > /tmp/log.md
-          gh issue create --title "Ghosty CI diagnostics ($(date -u +%FT%TZ))" --body-file /tmp/log.md
-
-      - name: Publish build log to issue (diagnostics)
-        if: failure()
-        run: |
-          {
-            echo "### Ghosty CI — build log"
-            echo
-            echo '```'
-            cat gradle-build.log
-            echo '```'
-          } > /tmp/log2.md
-          gh issue create --title "Ghosty CI build diagnostics ($(date -u +%FT%TZ))" --body-file /tmp/log2.md
+          set +e
+          git config user.email "ci@ghosty.local"
+          git config user.name "Ghosty CI"
+          git checkout -B ci-diagnostics
+          cp gradle-tests.log ghosty-ci-tests.log 2>/dev/null || true
+          git add ghosty-ci-tests.log
+          git commit -m "CI: failing unit-test log ($(date -u +%FT%TZ))" || true
+          git push --force origin ci-diagnostics
+          echo "diagnostics pushed to ci-diagnostics branch"

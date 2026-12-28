@@ -7,3 +7,6 @@
 /captures
 .externalNativeBuild
 app/build
+/gradle-tests.log
+/gradle-build.log
+/ghosty-ci-tests.log
