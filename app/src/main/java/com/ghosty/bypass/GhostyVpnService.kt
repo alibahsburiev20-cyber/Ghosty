@@ -6,9 +6,14 @@ import android.app.NotificationManager
 import android.net.VpnService
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
+import com.ghosty.bypass.core.AntiDpiProvider
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SubscriptionParser
-import java.io.File
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 
 /**
  * System-wide tunnel. Establishes a VPN interface and launches the proxy core
@@ -16,11 +21,16 @@ import java.io.File
  *
  * Once started, ALL app traffic is routed through the tunnel — no manual VPN
  * toggle needed by the user afterwards.
+ *
+ * VPN consent is granted by the Activity via VpnService.prepare() before this
+ * service is started. Heavy work (downloading the core) runs off the main
+ * thread to avoid ANRs.
  */
 class GhostyVpnService : VpnService() {
 
     private var fd: ParcelFileDescriptor? = null
     private var process: Process? = null
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onCreate() {
         super.onCreate()
@@ -32,23 +42,40 @@ class GhostyVpnService : VpnService() {
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
         startForeground(1, notif)
-        running = true
     }
 
     override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
         val prefs = Prefs(this)
-        val config = currentConfig(prefs) ?: run { stopSelf(); return START_NOT_STICKY }
+        val config = currentConfig(prefs)
+            ?: run { report(false, "Список узлов пуст — нажмите «Обновить узлы»"); stopSelf(); return START_NOT_STICKY }
         val antiDpi = AntiDpiProvider.get(prefs.antiDpiMode)
-        try {
-            fd = establishTunnel()
-            val bin = CoreLauncher.prepare(this)
-            val cfg = CoreLauncher.writeConfig(this, config, antiDpi)
-            process = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
-                .redirectErrorStream(true)
-                .start()
+
+        // establish() is fast and must run promptly; it throws if consent was
+        // not granted (it is granted via VpnService.prepare() before start).
+        val tun = try {
+            establishTunnel() ?: throw RuntimeException("Не удалось создать VPN-интерфейс")
         } catch (e: Exception) {
             e.printStackTrace()
+            report(false, "Ошибка VPN: ${e.message}")
             stopSelf()
+            return START_NOT_STICKY
+        }
+        fd = tun
+
+        // Heavy work — download + launch the proxy core — off the main thread.
+        scope.launch {
+            try {
+                val bin = CoreLauncher.prepare(this@GhostyVpnService)
+                val cfg = CoreLauncher.writeConfig(this@GhostyVpnService, config, antiDpi)
+                process = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
+                    .redirectErrorStream(true)
+                    .start()
+                report(true, null)
+            } catch (e: Exception) {
+                e.printStackTrace()
+                report(false, e.message ?: "Ошибка загрузки ядра")
+                stopSelf()
+            }
         }
         return START_STICKY
     }
@@ -70,11 +97,12 @@ class GhostyVpnService : VpnService() {
     }
 
     override fun onDestroy() {
+        scope.cancel()
         process?.destroy()
         process = null
         runCatching { fd?.close() }
         fd = null
-        running = false
+        report(false, null)
         super.onDestroy()
     }
 
@@ -83,5 +111,14 @@ class GhostyVpnService : VpnService() {
     companion object {
         @Volatile
         var running: Boolean = false
+        @Volatile
+        var statusError: String? = null
+        var statusListener: ((Boolean, String?) -> Unit)? = null
+
+        internal fun report(isRunning: Boolean, error: String?) {
+            running = isRunning
+            statusError = error
+            statusListener?.invoke(isRunning, error)
+        }
     }
 }
