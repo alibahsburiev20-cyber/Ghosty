@@ -3,7 +3,9 @@ package com.ghosty.bypass
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.pm.ServiceInfo
 import android.net.VpnService
+import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import com.ghosty.bypass.core.ProxyConfig
@@ -22,8 +24,10 @@ import kotlinx.coroutines.launch
  * toggle needed by the user afterwards.
  *
  * VPN consent is granted by the Activity via VpnService.prepare() before this
- * service is started. Heavy work (downloading the core) runs off the main
- * thread to avoid ANRs.
+ * service is started. On Android 14+ the service declares foregroundServiceType
+ * "specialUse" (VPN is not covered by a dedicated type) and startForeground()
+ * is called with that type so it does not throw MissingForegroundServiceTypeException.
+ * Heavy work (downloading the core) runs off the main thread to avoid ANRs.
  */
 class GhostyVpnService : VpnService() {
 
@@ -40,7 +44,17 @@ class GhostyVpnService : VpnService() {
             .setContentText("Туннель активен")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
-        startForeground(1, notif)
+        // On Android 14+ startForeground() must pass an explicit service type,
+        // otherwise MissingForegroundServiceTypeException crashes the process.
+        val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE else 0
+        try {
+            if (type != 0) startForeground(1, notif, type) else startForeground(1, notif)
+        } catch (e: Exception) {
+            e.printStackTrace()
+            report(false, "Не удалось запустить туннель: ${e.message}")
+            stopSelf()
+        }
     }
 
     override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
