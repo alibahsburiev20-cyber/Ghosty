@@ -70,10 +70,26 @@ jobs:
           name: ghosty-debug-apk
           path: app/build/outputs/apk/debug/*.apk
 
-      - name: Publish test log to gist (diagnostics)
+      - name: Publish test log to issue (diagnostics)
         if: failure()
-        run: gh gist create --stdin --desc "ghosty-gradle-tests" < gradle-tests.log
+        run: |
+          {
+            echo "### Ghosty CI — unit test log"
+            echo
+            echo '```'
+            cat gradle-tests.log
+            echo '```'
+          } > /tmp/log.md
+          gh issue create --title "Ghosty CI diagnostics ($(date -u +%FT%TZ))" --body-file /tmp/log.md
 
-      - name: Publish build log to gist (diagnostics)
+      - name: Publish build log to issue (diagnostics)
         if: failure()
-        run: gh gist create --stdin --desc "ghosty-gradle-build" < gradle-build.log
+        run: |
+          {
+            echo "### Ghosty CI — build log"
+            echo
+            echo '```'
+            cat gradle-build.log
+            echo '```'
+          } > /tmp/log2.md
+          gh issue create --title "Ghosty CI build diagnostics ($(date -u +%FT%TZ))" --body-file /tmp/log2.md
