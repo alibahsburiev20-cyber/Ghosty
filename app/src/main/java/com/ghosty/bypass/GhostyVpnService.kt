@@ -8,7 +8,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import com.ghosty.bypass.core.AntiDpiProvider
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SubscriptionParser
 import hev.htproxy.TProxyService
