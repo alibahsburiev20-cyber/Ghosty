@@ -171,5 +171,5 @@ object SubscriptionParser {
     }.getOrNull()
 
     private fun decodeName(raw: String): String? =
-        raw.takeIf { it.isNotEmpty() }?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull(it) }
+        raw.takeIf { it.isNotEmpty() }?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull()  }
 }
