@@ -4,33 +4,30 @@ import android.content.Context
 import android.os.Build
 import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ProxyConfig
+import com.ghosty.bypass.core.SingboxConfig
 import java.io.File
 import java.io.InputStream
 import java.net.URL
 import java.util.zip.GZIPInputStream
 
 /**
- * Prepares the proxy core and builds its config file.
+ * Prepares the proxy core (sing-box) and the hev-socks5-tunnel helper config.
  *
- * The core binary (sing-box) is downloaded at first run into the app's private
- * files dir, so the APK stays small and no server of your own is required.
+ * sing-box is downloaded at first run into the app's private files dir and runs
+ * as a subprocess with a SOCKS5 inbound (127.0.0.1:1080). The TUN is created by
+ * Android's VpnService and forwarded to that SOCKS5 inbound by the
+ * hev-socks5-tunnel library (integrated as an AAR), which reads/writes the
+ * VpnService file descriptor in-process.
  *
- * Android has no `tar` binary, so the .tar.gz asset is decompressed and
- * extracted with a small pure-Java reader (gzip via GZIPInputStream, tar
- * parsed by hand). The asset is selected by the device ABI (arm64 / amd64).
- *
- * NOTE: the VpnService <-> core TUN hand-off is the one integration point that
- * must be validated on a real device / in CI; the JSON below is a working
- * starting point for sing-box and may need minor tuning to the installed version.
+ * Android has no `tar` binary, so the sing-box .tar.gz asset is decompressed and
+ * extracted with a small pure-Java reader. The asset is selected by ABI.
  */
 object CoreLauncher {
-    private const val CORE_VERSION = "1.8.0"
+    private const val CORE_VERSION = "1.14.12"
 
     private val candidates: List<String> = when {
-        Build.SUPPORTED_ABIS.contains("arm64-v8a") ->
-            listOf("arm64")
-        Build.SUPPORTED_ABIS.contains("x86_64") ->
-            listOf("amd64")
+        Build.SUPPORTED_ABIS.contains("arm64-v8a") -> listOf("arm64")
+        Build.SUPPORTED_ABIS.contains("x86_64") -> listOf("amd64")
         else -> listOf("arm64", "amd64")
     }
 
@@ -52,7 +49,6 @@ object CoreLauncher {
                 }
                 GZIPInputStream(tmp.inputStream().buffered()).use { gz ->
                     val match: (String) -> Boolean = { name ->
-                        // name looks like "sing-box-1.8.0-android-$abi/sing-box"
                         name.substringAfterLast('/') == "sing-box"
                     }
                     extractTarEntry(gz, "sing-box", match)?.let { extracted ->
@@ -72,19 +68,41 @@ object CoreLauncher {
         throw lastError ?: RuntimeException("Ядро sing-box не найдено для этой архитектуры")
     }
 
+    /** Writes the sing-box config (SOCKS inbound + proxy outbound) to a file. */
+    fun writeConfig(context: Context, config: ProxyConfig, antiDpi: AntiDpiSettings): File {
+        val out = File(context.filesDir, "config.json")
+        out.writeText(SingboxConfig.generate(config, antiDpi))
+        return out
+    }
+
+    /** Writes the hev-socks5-tunnel YAML config used by TProxyStartService. */
+    fun writeHevConfig(context: Context): File {
+        val out = File(context.filesDir, "hev.yml")
+        val yaml = """
+        tunnel:
+          mtu: 1500
+          ipv4: 172.19.0.1
+          multi-queue: false
+        socks5:
+          address: 127.0.0.1
+          port: ${SingboxConfig.SOCKS_PORT}
+          udp: udp
+          domain-address-type: unspec
+        misc:
+          log-level: warn
+        """.trimIndent()
+        out.writeText(yaml)
+        return out
+    }
+
     /**
-     * Minimal tar reader: iterates 512-byte header blocks, finds the entry
-     * whose path matches [match], and copies its data to [onData]. Returns the
-     * written data (as a File written by [writer]) or null if not found.
-     *
-     * Tar layout: header 512 bytes (name@0, size@124 as octal ASCII,
-     * type@156), then file data padded to 512-byte boundary.
+     * Minimal tar reader: iterates 512-byte header blocks, finds the entry whose
+     * path matches [match], copies its data, and returns the written File or null.
      */
     private fun extractTarEntry(
         input: InputStream,
         targetName: String,
-        match: (String) -> Boolean,
-        writer: (File) -> Unit = {}
+        match: (String) -> Boolean
     ): File? {
         val outDir = File(System.getProperty("java.io.tmpdir"), "ghosty-tar")
         outDir.mkdirs()
@@ -93,12 +111,11 @@ object CoreLauncher {
         var found = false
         while (true) {
             val read = readFully(input, header)
-            if (read < 512) break // end of archive / short read
+            if (read < 512) break
             val name = header.copyOfRange(0, 100).toString(Charsets.US_ASCII)
                 .trimEnd(0.toChar()).trim()
             if (name.isEmpty()) continue
-            val sizeField = header.copyOfRange(124, 136).toString(Charsets.US_ASCII)
-                .trim()
+            val sizeField = header.copyOfRange(124, 136).toString(Charsets.US_ASCII).trim()
             val size = parseOctal(sizeField)
             if (match(name)) {
                 val buf = ByteArray(minOf(size.toInt(), 8192).coerceAtLeast(1))
@@ -112,22 +129,19 @@ object CoreLauncher {
                         remaining -= got
                     }
                 }
-                // pad to 512 boundary
                 var pad = ((size + 511) / 512) * 512 - size
                 while (pad > 0) {
-                    val skipped = input.skip(pad).toInt()
+                    val skipped = input.skip(pad)
                     if (skipped <= 0) break
                     pad -= skipped
                 }
                 found = true
                 break
             } else {
-                // skip this entry's data
                 var skip = ((size + 511) / 512) * 512
                 while (skip > 0) {
-                    val s = input.skip(skip).toInt()
+                    val s = input.skip(skip)
                     if (s <= 0) {
-                        // fall back to byte-by-byte
                         if (input.read() < 0) break
                         skip -= 1
                     } else {
@@ -152,79 +166,5 @@ object CoreLauncher {
     private fun parseOctal(s: String): Long {
         val digits = s.filter { it in '0'..'7' }
         return if (digits.isEmpty()) 0L else digits.toLong(8)
-    }
-
-    fun writeConfig(context: Context, config: ProxyConfig, antiDpi: AntiDpiSettings): File {
-        val out = File(context.filesDir, "config.json")
-        val json = """
-        {
-          "log": { "level": "info" },
-          "inbounds": [
-            {
-              "type": "tun",
-              "inet4_address": "172.19.0.1/30",
-              "auto_route": false,
-              "strict_route": false,
-              "stack": "system"
-            }
-          ],
-          "outbounds": [ ${buildOutbound(config, antiDpi)} ],
-          "route": {
-            "rules": [
-              { "domain_suffix": [".ru", ".su", ".rf"], "action": "direct" }
-            ],
-            "final": "proxy",
-            "auto_detect_interface": true
-          }
-        }
-        """.trimIndent()
-        out.writeText(json)
-        return out
-    }
-
-    private fun buildOutbound(c: ProxyConfig, antiDpi: AntiDpiSettings): String = when (c.protocol) {
-        ProxyConfig.Protocol.VLESS -> """
-        {
-          "type": "vless",
-          "tag": "proxy",
-          "server": "${c.server}",
-          "port": ${c.port},
-          "uuid": "${c.uuid}",
-          "tls": { "enabled": true, "server_name": "${c.sni ?: c.server}", "utls": { "enabled": true, "fingerprint": "chrome" }, "fragment": ${antiDpi.tlsFragment} },
-          "packet_encoding": "xudp"
-        }""".trimIndent()
-
-        ProxyConfig.Protocol.VMESS -> """
-        {
-          "type": "vmess",
-          "tag": "proxy",
-          "server": "${c.server}",
-          "port": ${c.port},
-          "uuid": "${c.uuid}",
-          "security": "auto",
-          "tls": { "enabled": true, "server_name": "${c.sni ?: c.server}", "utls": { "enabled": true, "fingerprint": "chrome" } }
-        }""".trimIndent()
-
-        ProxyConfig.Protocol.SHADOWSOCKS -> """
-        {
-          "type": "shadowsocks",
-          "tag": "proxy",
-          "server": "${c.server}",
-          "port": ${c.port},
-          "method": "${c.security}",
-          "password": "${c.password}"
-        }""".trimIndent()
-
-        ProxyConfig.Protocol.TROJAN -> """
-        {
-          "type": "trojan",
-          "tag": "proxy",
-          "server": "${c.server}",
-          "port": ${c.port},
-          "password": "${c.password}",
-          "tls": { "enabled": true, "server_name": "${c.sni ?: c.server}", "utls": { "enabled": true, "fingerprint": "chrome" } }
-        }""".trimIndent()
-
-        else -> """{ "type": "direct", "tag": "proxy" }"""
     }
 }

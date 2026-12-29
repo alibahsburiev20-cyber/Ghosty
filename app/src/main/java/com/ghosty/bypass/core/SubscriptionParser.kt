@@ -5,10 +5,13 @@ import java.util.Base64
 /**
  * Parses proxy subscriptions into [ProxyConfig]s.
  *
- * Handles the formats commonly found in public RU subscriptions (igareck et al.):
+ * Handles the formats found in public RU subscriptions (igareck et al.):
  *  - raw URI lines: vless://, vmess://, ss://, trojan://
  *  - a whole subscription wrapped in base64 (newline-joined URIs)
  *  - vmess:// with a base64-encoded JSON body
+ *
+ * For vless:// the query string is parsed into transport/security/realty/ws/grpc
+ * fields so a correct sing-box outbound can be generated.
  *
  * Pure Kotlin, JVM-testable.
  */
@@ -35,8 +38,8 @@ object SubscriptionParser {
 
     private fun parseVless(line: String): ProxyConfig? {
         val withoutScheme = line.removePrefix("vless://")
-        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "vless"
-        val noName = withoutScheme.substringBeforeLast('#')
+        val name = decodeName(withoutScheme.substringAfterLast('#', "")) ?: "vless"
+        val noName = if (withoutScheme.contains('#')) withoutScheme.substringBeforeLast('#') else withoutScheme
         val query = noName.substringAfter('?', "")
         val authority = noName.substringBefore('?')
         val uuid = authority.substringBefore('@')
@@ -53,6 +56,14 @@ object SubscriptionParser {
             sni = queryParam(query, "sni"),
             security = queryParam(query, "security"),
             network = queryParam(query, "type"),
+            transport = queryParam(query, "type"),
+            path = queryParam(query, "path"),
+            serviceName = queryParam(query, "serviceName"),
+            fingerprint = queryParam(query, "fp"),
+            publicKey = queryParam(query, "pbk"),
+            shortId = queryParam(query, "sid"),
+            flow = queryParam(query, "flow"),
+            host = queryParam(query, "host"),
             raw = line
         )
     }
@@ -72,15 +83,19 @@ object SubscriptionParser {
             port = port,
             uuid = id,
             sni = jsonField(json, "sni"),
-            network = jsonField(json, "net"),
+            security = jsonField(json, "tls"),
+            transport = jsonField(json, "net"),
+            path = jsonField(json, "path"),
+            host = jsonField(json, "host"),
+            fingerprint = jsonField(json, "fp"),
             raw = line
         )
     }
 
     private fun parseShadowsocks(line: String): ProxyConfig? {
         val withoutScheme = line.removePrefix("ss://")
-        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "ss"
-        val noName = withoutScheme.substringBeforeLast('#')
+        val name = decodeName(withoutScheme.substringAfterLast('#', "")) ?: "ss"
+        val noName = if (withoutScheme.contains('#')) withoutScheme.substringBeforeLast('#') else withoutScheme
         val authority = noName.substringBefore('?')
         val at = authority.indexOf('@')
         val (method, pass) = if (at >= 0) {
@@ -111,8 +126,8 @@ object SubscriptionParser {
 
     private fun parseTrojan(line: String): ProxyConfig? {
         val withoutScheme = line.removePrefix("trojan://")
-        val name = withoutScheme.substringAfterLast('#', "").takeIf { it.isNotEmpty() } ?: "trojan"
-        val noName = withoutScheme.substringBeforeLast('#')
+        val name = decodeName(withoutScheme.substringAfterLast('#', "")) ?: "trojan"
+        val noName = if (withoutScheme.contains('#')) withoutScheme.substringBeforeLast('#') else withoutScheme
         val authority = noName.substringBefore('?')
         val at = authority.indexOf('@')
         if (at < 0) return null
@@ -127,12 +142,14 @@ object SubscriptionParser {
             server = server,
             port = port,
             password = pass,
+            sni = queryParam(noName.substringAfter('?', ""), "sni"),
             raw = line
         )
     }
 
     private fun queryParam(query: String, key: String): String? =
-        query.split('&').firstOrNull { it.substringBefore('=') == key }?.substringAfter('=')
+        query.split('&').firstOrNull { it.substringBefore('=') == key }
+            ?.substringAfter('=')
 
     private fun jsonField(json: String, key: String): String? {
         val regex = """"$key"\s*:\s*"([^"]*)"""".toRegex()
@@ -152,4 +169,7 @@ object SubscriptionParser {
             .getOrElse { Base64.getUrlDecoder().decode(norm) }
         bytes.toString(Charsets.UTF_8)
     }.getOrNull()
+
+    private fun decodeName(raw: String): String? =
+        raw.takeIf { it.isNotEmpty() }?.let { runCatching { java.net.URLDecoder.decode(it, "UTF-8") }.getOrNull(it) }
 }
