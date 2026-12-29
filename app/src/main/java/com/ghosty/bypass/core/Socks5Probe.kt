@@ -48,7 +48,7 @@ object Socks5Probe {
             req[0] = 5              // VER
             req[1] = 1              // CMD = CONNECT
             req[2] = 0              // RSV
-            req[3] = 3              // ATYP = IPv4
+            req[3] = 1              // ATYP = IPv4 (1 = IPv4; 3 = domain name)
             val ip = java.net.InetAddress.getByName(targetHost).address
             System.arraycopy(ip, 0, req, 4, 4)
             req[8] = (targetPort ushr 8).toByte()
