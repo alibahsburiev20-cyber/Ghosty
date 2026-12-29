@@ -49,7 +49,7 @@ object Socks5Probe {
             req[1] = 1              // CMD = CONNECT
             req[2] = 0              // RSV
             req[3] = 3              // ATYP = IPv4
-            val ip = InetSocketAddress(targetHost, targetPort).address.bytes
+            val ip = java.net.InetAddress.getByName(targetHost).address
             System.arraycopy(ip, 0, req, 4, 4)
             req[8] = (targetPort ushr 8).toByte()
             req[9] = (targetPort and 0xff).toByte()

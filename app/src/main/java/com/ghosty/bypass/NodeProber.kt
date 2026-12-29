@@ -6,10 +6,10 @@ import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.Socks5Probe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.MutableStateFlow
 import kotlinx.coroutines.Semaphore
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
