@@ -53,8 +53,9 @@ object NodeProber {
         val scope = this
         val jobs = configs.map { config ->
             scope.launch(Dispatchers.IO) {
-                semaphore.withPermit {
-                    if (winner.value != null) return@withPermit
+                semaphore.acquire()
+                try {
+                    if (winner.value != null) return@launch
                     val latency = probeNode(
                         context, config, antiDpi, nextPort(),
                         targetHost, targetPort, perNodeTimeoutMs
@@ -62,6 +63,8 @@ object NodeProber {
                     if (latency != null) {
                         winner.compareAndSet(null, config)
                     }
+                } finally {
+                    semaphore.release()
                 }
             }
         }
