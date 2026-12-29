@@ -152,8 +152,11 @@ object SubscriptionParser {
             ?.substringAfter('=')
 
     private fun jsonField(json: String, key: String): String? {
-        val regex = """"$key"\s*:\s*"([^"]*)"""".toRegex()
-        return regex.find(json)?.groupValues?.get(1)
+        // VMess exporters commonly encode port/aid as JSON numbers, while
+        // other fields are strings. Accept both representations.
+        val regex = """"$key"\s*:\s*(?:"([^"]*)"|([0-9]+))""".toRegex()
+        val match = regex.find(json) ?: return null
+        return match.groupValues[1].ifEmpty { match.groupValues[2] }
     }
 
     private fun looksLikeConfigs(text: String): Boolean =
