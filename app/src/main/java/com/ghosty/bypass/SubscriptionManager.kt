@@ -8,21 +8,19 @@ import com.ghosty.bypass.core.SubscriptionParser
 import java.net.HttpURLConnection
 import java.net.URL
 
-/**
- * Loads public community relays. The first feed publishes a rolling list of
- * configs that its maintainers periodically probe; the second is a fallback.
- * Ghosty still performs its own live SOCKS5 CONNECT probe before connecting.
- */
+/** Public feeds are candidate sources; Ghosty independently probes candidates before saving. */
 object SubscriptionManager {
-    private const val MAX_PUBLIC_CONFIGS = 100
+    private const val MAX_PUBLIC_CONFIGS = 500
     private val DEFAULT_SOURCES = listOf(
-        // Public list with a separately published verified bundle.
+        "https://radarhub.top/v2ray.txt",
+        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200.txt",
+        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt",
+        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt",
         "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified.txt",
-        // Existing community feed tested from inside Russia.
         "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/BLACK_VLESS_RUS_mobile.txt"
     )
 
-    /** Fetch up to 100 unique, parser-compatible public configurations. */
+    /** Fetch up to 500 unique configurations supported by Ghosty's current sing-box adapter. */
     fun fetch(): List<ProxyConfig> {
         val merged = LinkedHashMap<String, ProxyConfig>()
         for (source in DEFAULT_SOURCES) {
@@ -36,13 +34,12 @@ object SubscriptionManager {
         return merged.values.toList()
     }
 
-    /** Explicit single-subscription fetch retained for callers/tests. */
     fun fetch(url: String): List<ProxyConfig> = fetchSource(url).take(MAX_PUBLIC_CONFIGS)
 
     private fun fetchSource(url: String): List<ProxyConfig> {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 12_000
-            readTimeout = 20_000
+            readTimeout = 25_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Ghosty/1.0 Android")
         }
