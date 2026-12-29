@@ -21,6 +21,10 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /** Real sing-box outbound probes. */
 object NodeProber {
+    @Volatile
+    var lastProbeTimedOut: Boolean = false
+        private set
+
     private val portCursor = AtomicInteger(20000)
     private fun nextPort(): Int = 20000 + ((portCursor.getAndIncrement() - 20000) % 40000)
 
@@ -51,12 +55,16 @@ object NodeProber {
                 }
             }
         }
-        try {
-            withTimeoutOrNull(totalTimeoutMs) { jobs.joinAll() }
+        val completed = try {
+            withTimeoutOrNull(totalTimeoutMs) {
+                jobs.joinAll()
+                true
+            } ?: false
         } finally {
             jobs.forEach { it.cancel() }
             scope.cancel()
         }
+        lastProbeTimedOut = !completed
         return synchronized(passed) { passed.sortedBy { it.first }.map { it.second } }
     }
 
