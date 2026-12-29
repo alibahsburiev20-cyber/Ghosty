@@ -137,13 +137,28 @@ class GhostyVpnService : VpnService() {
         tun: ParcelFileDescriptor,
         dead: ProxyConfig
     ): Boolean {
-        val candidates = allConfigs.filter { it.id != dead.id }
-        report(false, "Проверка узлов…")
-        val next = NodeProber.probeAll(this, candidates, antiDpi) ?: return false
-        runCatching { process?.destroy() }
-        runCatching { if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService() }
-        runNode(next, antiDpi, tun)
-        return true
+        // A successful probe does not guarantee that the native TUN bridge can
+        // start. Keep excluding failed nodes and continue until one stays up
+        // or every candidate has been attempted.
+        val excluded = mutableSetOf(dead.id)
+        while (!stopping) {
+            val candidates = allConfigs.filter { it.id !in excluded }
+            if (candidates.isEmpty()) return false
+
+            report(false, "Проверка оставшихся узлов…")
+            val next = NodeProber.probeAll(this, candidates, antiDpi) ?: return false
+            excluded.add(next.id)
+
+            runCatching { process?.destroy() }
+            runCatching {
+                if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService()
+            }
+
+            // runNode blocks while the tunnel is healthy. If it returns, that
+            // node failed during startup or later died; try another one.
+            runNode(next, antiDpi, tun)
+        }
+        return false
     }
 
     /**
