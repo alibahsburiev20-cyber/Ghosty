@@ -8,7 +8,7 @@ import java.net.Socket
 class Socks5ProbeTest {
 
     /** Minimal SOCKS5 server that accepts no-auth and replies success to CONNECT. */
-    private class FakeSocks5(port: Int) : Runnable {
+    private class FakeSocks5(private val port: Int) : Runnable {
         @Volatile var accepting = false
         override fun run() {
             ServerSocket(port).use { ss ->
