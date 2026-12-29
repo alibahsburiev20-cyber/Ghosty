@@ -47,11 +47,11 @@ object NodeProber {
         context: Context,
         configs: List<ProxyConfig>,
         antiDpi: AntiDpiSettings,
-        maxConcurrent: Int = 32,
+        maxConcurrent: Int = 8,
         targetHost: String = "1.1.1.1",
-        targetPort: Int = 80,
-        perNodeTimeoutMs: Long = 2500,
-        totalTimeoutMs: Long = 12000
+        targetPort: Int = 443,
+        perNodeTimeoutMs: Long = 4000,
+        totalTimeoutMs: Long = 60000
     ): ProxyConfig? {
         // Standalone SupervisorJob scope: cancelling children here is clean and
         // does NOT propagate a CancellationException to the caller.
