@@ -4,45 +4,49 @@ import org.junit.Assert.*
 import org.junit.Test
 import java.net.ServerSocket
 import java.net.Socket
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class Socks5ProbeTest {
 
     /** Minimal SOCKS5 server that accepts no-auth and replies success to CONNECT. */
-    private class FakeSocks5(private val port: Int) : Runnable {
-        @Volatile var accepting = false
+    private class FakeSocks5 : Runnable {
+        val socket = ServerSocket(0)
+        val port: Int = socket.localPort
+        @Volatile var started = false
+        private val ready = CountDownLatch(1)
+
         override fun run() {
-            ServerSocket(port).use { ss ->
-                accepting = true
+            ready.countDown()
+            started = true
+            socket.use { ss ->
                 ss.accept().use { s ->
                     val inp = s.getInputStream()
                     val out = s.getOutputStream()
                     val greeting = inp.readNBytes(3)
-                    // reply: VER=5, METHOD=0
+                    // reply: VER=5, METHOD=0 (no auth)
                     out.write(byteArrayOf(5, 0))
                     out.flush()
                     val req = inp.readNBytes(4)
                     if (req.size == 4 && req[1].toInt() == 1) {
-                        // success reply
+                        // success reply: VER, REP=0, RSV, ATYP=IPv4 + 0.0.0.0:0
                         out.write(byteArrayOf(5, 0, 0, 1, 0, 0, 0, 0, 0, 0))
                         out.flush()
                     }
                 }
             }
         }
+
+        fun awaitStart(ms: Long = 2000): Boolean = ready.await(ms, TimeUnit.MILLISECONDS)
     }
 
     @Test
     fun probeSucceedsThroughLocalSocks5() {
-        val ss = ServerSocket(0)
-        val port = ss.localPort
-        val fake = FakeSocks5(port)
+        val fake = FakeSocks5()
         Thread(fake).start()
-        // wait until the fake is accepting
-        var waited = 0
-        while (!fake.accepting && waited < 2000) { Thread.sleep(20); waited += 20 }
+        assertTrue("fake server did not start", fake.awaitStart())
 
-        val latency = Socks5Probe.probe("127.0.0.1", port, "1.1.1.1", 80, 2000)
-        ss.close()
+        val latency = Socks5Probe.probe("127.0.0.1", fake.port, "1.1.1.1", 80, 2000)
         assertNotNull("probe should succeed through a working SOCKS5", latency)
         assertTrue("latency should be >= 0", latency!! >= 0)
     }
