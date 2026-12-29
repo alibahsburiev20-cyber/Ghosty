@@ -26,7 +26,7 @@ object CoreLauncher {
     private const val CORE_VERSION = "1.14.12"
 
     /** Serializes the sing-box download across parallel probes. */
-    private val PREPARED_LOCK = Any()
+    private val PREPARED_LOCK = java.util.concurrent.locks.ReentrantLock()
 
     private val candidates: List<String> = when {
         Build.SUPPORTED_ABIS.contains("arm64-v8a") -> listOf("arm64")
@@ -45,10 +45,9 @@ object CoreLauncher {
 
         // Many probes run in parallel on first connect; without a lock they all
         // try to download the same tar.gz at once, which can corrupt the file.
-        val lock = PREPARED_LOCK
-        val prepared = lock.withLock {
+        return PREPARED_LOCK.withLock {
             // Re-check inside the lock: another thread may have finished while we waited.
-            if (bin.exists() && bin.length() > 1_000_000) return bin
+            if (bin.exists() && bin.length() > 1_000_000) return@withLock bin
 
             var lastError: Exception? = null
             for (abi in candidates) {
@@ -66,7 +65,7 @@ object CoreLauncher {
                     tmp.delete()
                     if (bin.exists() && bin.length() > 1_000_000) {
                         bin.setExecutable(true, false)
-                        return bin
+                        return@withLock bin
                     }
                 } catch (e: Exception) {
                     lastError = e
@@ -75,7 +74,6 @@ object CoreLauncher {
             }
             throw lastError ?: RuntimeException("Ядро sing-box не найдено для этой архитектуры")
         }
-        return prepared
     }
 
     /** Writes the sing-box config (SOCKS inbound + proxy outbound) to a file. */
