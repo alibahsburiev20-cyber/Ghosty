@@ -121,7 +121,11 @@ class MainActivity : AppCompatActivity() {
                 prefs.selectedConfigId = tested.firstOrNull()?.id
             }
             withContext(Dispatchers.Main) {
-                statusText.text = "Проверка завершена: ${tested.size}/${all.size} рабочих"
+                statusText.text = if (NodeProber.lastProbeTimedOut) {
+                    "Проверка прервана по тайм-ауту: ${tested.size}/${all.size} подтверждено"
+                } else {
+                    "Проверка завершена: ${tested.size}/${all.size} рабочих"
+                }
                 listText.text = tested.take(300).joinToString("\n") {
                     "✓ ${it.name} (${it.protocol})"
                 }.ifBlank { "Рабочих узлов пока не найдено. Нажмите «Обновить узлы» позже." }
