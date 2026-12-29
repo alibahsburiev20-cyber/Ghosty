@@ -69,14 +69,14 @@ object CoreLauncher {
     }
 
     /** Writes the sing-box config (SOCKS inbound + proxy outbound) to a file. */
-    fun writeConfig(context: Context, config: ProxyConfig, antiDpi: AntiDpiSettings): File {
+    fun writeConfig(context: Context, config: ProxyConfig, antiDpi: AntiDpiSettings, socksPort: Int = SingboxConfig.SOCKS_PORT): File {
         val out = File(context.filesDir, "config.json")
-        out.writeText(SingboxConfig.generate(config, antiDpi))
+        out.writeText(SingboxConfig.generate(config, antiDpi, socksPort))
         return out
     }
 
     /** Writes the hev-socks5-tunnel YAML config used by TProxyStartService. */
-    fun writeHevConfig(context: Context): File {
+    fun writeHevConfig(context: Context, socksPort: Int = SingboxConfig.SOCKS_PORT): File {
         val out = File(context.filesDir, "hev.yml")
         val yaml = """
         tunnel:
@@ -85,7 +85,7 @@ object CoreLauncher {
           multi-queue: false
         socks5:
           address: 127.0.0.1
-          port: ${SingboxConfig.SOCKS_PORT}
+          port: ${socksPort}
           udp: udp
           domain-address-type: unspec
         misc:

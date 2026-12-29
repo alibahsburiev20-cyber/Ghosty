@@ -86,4 +86,11 @@ class SingboxConfigTest {
         assertTrue(cfg.contains("\"password\": \"pw\""))
         assertTrue(cfg.contains("\"server_name\": \"sni.com\""))
     }
+
+    @Test
+    fun socksPortIsConfigurable() {
+        val cfg = SingboxConfig.generate(vless(), antiDpi(), socksPort = 21080)
+        assertTrue("config should carry the custom SOCKS port", cfg.contains("\"listen_port\": 21080"))
+        assertFalse("default port should not appear", cfg.contains("\"listen_port\": ${SingboxConfig.SOCKS_PORT}"))
+    }
 }

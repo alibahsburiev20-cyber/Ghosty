@@ -16,7 +16,8 @@ object SingboxConfig {
 
     const val SOCKS_PORT = 1080
 
-    fun generate(config: ProxyConfig, antiDpi: AntiDpiSettings): String {
+    /** Generates a config whose SOCKS5 inbound listens on [socksPort] (defaults to [SOCKS_PORT]). */
+    fun generate(config: ProxyConfig, antiDpi: AntiDpiSettings, socksPort: Int = SOCKS_PORT): String {
         return """
         {
           "log": { "level": "info" },
@@ -34,7 +35,7 @@ object SingboxConfig {
               "type": "socks",
               "tag": "socks",
               "listen": "127.0.0.1",
-              "listen_port": ${SOCKS_PORT},
+              "listen_port": ${socksPort},
               "sniff": true,
               "sniff_override_destination": true
             }
