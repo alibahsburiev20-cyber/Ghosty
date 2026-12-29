@@ -6,13 +6,14 @@ import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.Socks5Probe
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -26,6 +27,10 @@ import java.util.concurrent.atomic.AtomicInteger
  * processes are killed immediately. Probing needs no TUN interface, so the VPN
  * only comes up after a working node is confirmed — the "VPN turns on then
  * drops" failure mode is eliminated.
+ *
+ * Uses a standalone [SupervisorJob] scope (not [kotlinx.coroutines.coroutineScope])
+ * so that cancelling the remaining probes never throws a CancellationException
+ * back to the caller — that was the source of the "Ошибка: job" failure.
  */
 object NodeProber {
 
@@ -47,12 +52,15 @@ object NodeProber {
         targetPort: Int = 80,
         perNodeTimeoutMs: Long = 2500,
         totalTimeoutMs: Long = 12000
-    ): ProxyConfig? = coroutineScope {
+    ): ProxyConfig? {
+        // Standalone SupervisorJob scope: cancelling children here is clean and
+        // does NOT propagate a CancellationException to the caller.
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         val semaphore = Semaphore(maxConcurrent)
         val winner = MutableStateFlow<ProxyConfig?>(null)
-        val scope = this
+
         val jobs = configs.map { config ->
-            scope.launch(Dispatchers.IO) {
+            scope.launch {
                 semaphore.acquire()
                 try {
                     if (winner.value != null) return@launch
@@ -68,11 +76,18 @@ object NodeProber {
                 }
             }
         }
-        val best = kotlinx.coroutines.withTimeoutOrNull(totalTimeoutMs) {
-            winner.first { it != null }
+
+        val best = try {
+            withTimeoutOrNull(totalTimeoutMs) {
+                winner.first { it != null }
+            }
+        } finally {
+            // Cancel remaining probes + scope cleanly. SupervisorJob means this
+            // never throws back into the caller.
+            jobs.forEach { it.cancel() }
+            scope.cancel()
         }
-        jobs.forEach { it.cancel() }
-        best
+        return best
     }
 
     /**

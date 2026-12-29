@@ -112,6 +112,12 @@ class GhostyVpnService : VpnService() {
                     stopSelf()
                 }
             } catch (e: Exception) {
+                // CancellationException (e.g. when the scope is cancelled on
+                // teardown) is normal shutdown, not a real error — do not show
+                // it as "Ошибка: job" and do not force-stop the service.
+                if (e is kotlinx.coroutines.CancellationException) {
+                    return@launch
+                }
                 e.printStackTrace()
                 report(false, e.message ?: "Ошибка загрузки ядра")
                 stopSelf()
@@ -160,17 +166,24 @@ class GhostyVpnService : VpnService() {
         // OS pipe buffer fills, silently killing the tunnel. The log helps
         // diagnose outbound failures.
         val logFile = File(filesDir, "singbox.log")
-        process = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
-            .directory(filesDir)
-            .redirectErrorStream(true)
-            .redirectOutput(logFile)
-            .start()
+        val proc = try {
+            ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
+                .directory(filesDir)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+                .start()
+        } catch (e: Exception) {
+            e.printStackTrace()
+            report(false, "Не удалось запустить ядро: ${e.message}")
+            return false
+        }
+        process = proc
 
         // Wait for the SOCKS5 listener to come up instead of a fixed sleep.
         if (!com.ghosty.bypass.core.Socks5Probe.waitForPort(
             "127.0.0.1", com.ghosty.bypass.core.SingboxConfig.SOCKS_PORT, 5000
         )) {
-            process?.destroy()
+            runCatching { proc.destroy() }
             report(false, "Ядро не запустилось — переключение на следующий узел")
             return false
         }
@@ -178,12 +191,18 @@ class GhostyVpnService : VpnService() {
         val hevCfg = CoreLauncher.writeHevConfig(this, com.ghosty.bypass.core.SingboxConfig.SOCKS_PORT)
         val started = TProxyService.TProxyStartService(hevCfg.absolutePath, tun.fd)
         if (!started) {
-            process?.destroy()
+            runCatching { proc.destroy() }
             return false
         }
         report(true, null)
 
-        val exit = process!!.waitFor()
+        val exit = try {
+            proc.waitFor()
+        } catch (e: Exception) {
+            // InterruptedException or teardown — treat as a normal exit so we
+            // rotate rather than surfacing a raw error.
+            -1
+        }
         report(false, "Ядро вышло (code=$exit) — переключение на следующий узел")
         return false
     }
