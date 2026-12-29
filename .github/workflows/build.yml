@@ -50,7 +50,7 @@ jobs:
           unzip -q gradle.zip
           echo "GRADLE=$(pwd)/gradle-8.6/bin/gradle" >> $GITHUB_ENV
 
-      - name: Run unit tests (16 cases)
+      - name: Run unit tests (21 cases)
         run: |
           set +e
           $GRADLE testDebugUnitTest --no-daemon --stacktrace > gradle-tests.log 2>&1
