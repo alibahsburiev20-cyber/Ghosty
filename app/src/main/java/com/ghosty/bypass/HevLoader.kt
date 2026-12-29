@@ -38,7 +38,7 @@ object HevLoader {
             runCatching { downloadAndExtract(context, soFile) }
                 .onFailure { e ->
                     e.printStackTrace()
-                    throw RuntimeException("Не удалось получить форвардер туннеля: ${e.message}", e)
+                    throw RuntimeException("Не удалось получить форвардер туннеля (сбой скачивания): ${e.message}", e)
                 }
         }
         runCatching { System.load(soFile.absolutePath) }
@@ -84,20 +84,6 @@ object HevLoader {
     }
 
     private fun download(url: String, out: File) {
-        val conn = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 30_000
-            readTimeout = 60_000
-            instanceFollowRedirects = true
-            requestMethod = "GET"
-        }
-        try {
-            val code = conn.responseCode
-            if (code !in 200..299) {
-                throw RuntimeException("Скачивание форвардера вернуло HTTP $code")
-            }
-            conn.inputStream.use { input -> out.outputStream().use { input.copyTo(it) } }
-        } finally {
-            conn.disconnect()
-        }
+        MirrorDownloader.download(url, out, connectTimeoutMs = 30_000, readTimeoutMs = 120_000)
     }
 }

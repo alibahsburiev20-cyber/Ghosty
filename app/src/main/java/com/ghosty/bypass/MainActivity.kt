@@ -7,6 +7,7 @@ import android.widget.Button
 import android.widget.TextView
 import androidx.appcompat.app.AppCompatActivity
 import com.ghosty.bypass.core.ProxyConfig
+import com.ghosty.bypass.core.SubscriptionParser
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -105,25 +106,33 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun loadConfigs() {
-        statusText.text = "Обновление списка узлов…"
+        statusText.text = "Загрузка списка узлов…"
         CoroutineScope(Dispatchers.IO).launch {
-            runCatching { SubscriptionManager.fetch() }.onSuccess { list ->
-                configs = list
-                val prefs = Prefs(this@MainActivity)
-                if (prefs.selectedConfigId == null && list.isNotEmpty()) {
-                    prefs.selectedConfigId = list.first().id
-                }
-                prefs.subscriptionRaw = list.joinToString("\n") { it.raw }
-                withContext(Dispatchers.Main) {
-                    statusText.text = "Готово: ${list.size} узлов"
-                    listText.text = list.joinToString("\n") { "• ${it.name} (${it.protocol})" }
-                }
-            }.onFailure {
-                withContext(Dispatchers.Main) {
-                    statusText.text = "Ошибка: ${it.message}"
-                }
+            val embedded = runCatching { loadEmbeddedNodes() }.getOrDefault(emptyList())
+            // Remote refresh supplements (does not replace) the embedded list, so
+            // we keep all bundled nodes even when the network fetch returns fewer.
+            val remote = runCatching { SubscriptionManager.fetch() }.getOrDefault(emptyList())
+            val merged = LinkedHashMap<String, ProxyConfig>()
+            for (c in embedded) merged[c.id] = c
+            for (c in remote) merged.putIfAbsent(c.id, c)
+            val list = merged.values.toList()
+            configs = list
+            val prefs = Prefs(this@MainActivity)
+            if (prefs.selectedConfigId == null && list.isNotEmpty()) {
+                prefs.selectedConfigId = list.first().id
+            }
+            prefs.subscriptionRaw = list.joinToString("\n") { it.raw }
+            withContext(Dispatchers.Main) {
+                statusText.text = "Готово: ${list.size} узлов"
+                listText.text = list.take(300).joinToString("\n") { "• ${it.name} (${it.protocol})" }
             }
         }
+    }
+
+    /** Loads the node configs bundled in assets/nodes.txt (the primary source). */
+    private fun loadEmbeddedNodes(): List<ProxyConfig> {
+        val text = assets.open("nodes.txt").bufferedReader().use { it.readText() }
+        return SubscriptionParser.parse(text)
     }
 
     private companion object {

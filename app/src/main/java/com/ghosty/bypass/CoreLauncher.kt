@@ -7,8 +7,8 @@ import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SingboxConfig
 import java.io.File
 import java.io.InputStream
-import java.net.URL
 import java.util.zip.GZIPInputStream
+import kotlin.sync.withLock
 
 /**
  * Prepares the proxy core (sing-box) and the hev-socks5-tunnel helper config.
@@ -25,6 +25,9 @@ import java.util.zip.GZIPInputStream
 object CoreLauncher {
     private const val CORE_VERSION = "1.14.12"
 
+    /** Serializes the sing-box download across parallel probes. */
+    private val PREPARED_LOCK = Any()
+
     private val candidates: List<String> = when {
         Build.SUPPORTED_ABIS.contains("arm64-v8a") -> listOf("arm64")
         Build.SUPPORTED_ABIS.contains("x86_64") -> listOf("amd64")
@@ -40,32 +43,39 @@ object CoreLauncher {
         val bin = File(dir, "sing-box")
         if (bin.exists() && bin.length() > 1_000_000) return bin
 
-        var lastError: Exception? = null
-        for (abi in candidates) {
-            try {
-                val tmp = File(dir, "sing-box-$abi.tar.gz")
-                URL(assetUrl(abi)).openStream().use { input ->
-                    tmp.outputStream().use { out -> input.copyTo(out) }
-                }
-                GZIPInputStream(tmp.inputStream().buffered()).use { gz ->
-                    val match: (String) -> Boolean = { name ->
-                        name.substringAfterLast('/') == "sing-box"
+        // Many probes run in parallel on first connect; without a lock they all
+        // try to download the same tar.gz at once, which can corrupt the file.
+        val lock = PREPARED_LOCK
+        val prepared = lock.withLock {
+            // Re-check inside the lock: another thread may have finished while we waited.
+            if (bin.exists() && bin.length() > 1_000_000) return bin
+
+            var lastError: Exception? = null
+            for (abi in candidates) {
+                try {
+                    val tmp = File(dir, "sing-box-$abi.tar.gz")
+                    MirrorDownloader.download(assetUrl(abi), tmp)
+                    GZIPInputStream(tmp.inputStream().buffered()).use { gz ->
+                        val match: (String) -> Boolean = { name ->
+                            name.substringAfterLast('/') == "sing-box"
+                        }
+                        extractTarEntry(gz, "sing-box", match)?.let { extracted ->
+                            extracted.copyTo(bin, overwrite = true)
+                        }
                     }
-                    extractTarEntry(gz, "sing-box", match)?.let { extracted ->
-                        extracted.copyTo(bin, overwrite = true)
+                    tmp.delete()
+                    if (bin.exists() && bin.length() > 1_000_000) {
+                        bin.setExecutable(true, false)
+                        return bin
                     }
+                } catch (e: Exception) {
+                    lastError = e
+                    e.printStackTrace()
                 }
-                tmp.delete()
-                if (bin.exists() && bin.length() > 1_000_000) {
-                    bin.setExecutable(true, false)
-                    return bin
-                }
-            } catch (e: Exception) {
-                lastError = e
-                e.printStackTrace()
             }
+            throw lastError ?: RuntimeException("Ядро sing-box не найдено для этой архитектуры")
         }
-        throw lastError ?: RuntimeException("Ядро sing-box не найдено для этой архитектуры")
+        return prepared
     }
 
     /** Writes the sing-box config (SOCKS inbound + proxy outbound) to a file. */
