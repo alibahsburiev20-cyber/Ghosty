@@ -8,7 +8,7 @@ import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import com.ghosty.bypass.core.ConfigScheduler
+import com.ghosty.bypass.core.AntiDpiProvider
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SubscriptionParser
 import hev.htproxy.TProxyService
@@ -17,30 +17,30 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import java.io.File
 
 /**
- * System-wide tunnel.
+ * System-wide tunnel — fast parallel connect.
  *
  * Flow:
- *  1. VpnService.Builder.establish() creates the TUN interface (fd). This is the
- *     ONLY way to get a TUN on non-root Android.
- *  2. sing-box runs as a subprocess with a local SOCKS5 inbound
- *     (127.0.0.1:1080) carrying the selected proxy outbound — it never creates a
- *     TUN itself (impossible without root on Android).
- *  3. hev-socks5-tunnel (native .so, loaded in-process) bridges the TUN fd to
- *     that SOCKS5 inbound: it reads packets from the TUN fd and forwards them
- *     to sing-box's SOCKS5 server, and relays replies back into the TUN. The fd
- *     is passed directly into native code via JNI — no subprocess, no fd
- *     inheritance problems.
+ *  1. [NodeProber] probes ALL nodes concurrently by spawning short-lived
+ *     sing-box processes (each on its own SOCKS5 port + its own config file)
+ *     and issuing a real SOCKS5 CONNECT through them. The first node that
+ *     actually carries traffic wins. This needs NO TUN interface, so the VPN
+ *     never flickers on/off while probing.
+ *  2. Once a working node is found, [establishTunnel] creates the TUN interface
+ *     (the ONLY way to get a TUN on non-root Android) and hev-socks5-tunnel
+ *     (native .so, loaded in-process) bridges the TUN fd to sing-box's SOCKS5
+ *     inbound via JNI — no subprocess, no fd-inheritance problems.
+ *  3. sing-box runs as a subprocess with a local SOCKS5 inbound carrying the
+ *     winner's proxy outbound; it never creates a TUN itself.
  *
- * If the active node fails (sing-box exits), the [ConfigScheduler] rotates to
- * the next node and retries, so a single dead config never kills the tunnel.
+ * If the active node later fails (sing-box exits), it re-probes for another
+ * working node so a single dead config never kills the tunnel.
  *
- * Once started, ALL app traffic is routed through the tunnel. On Android 14+
- * the service declares foregroundServiceType "specialUse" and startForeground()
- * is called with that type so it does not throw MissingForegroundServiceTypeException.
- *
- * Heavy work (downloading the core + hev .so) runs off the main thread to avoid ANRs.
+ * On Android 14+ the service declares foregroundServiceType "specialUse" and
+ * startForeground() is called with that type so it does not throw
+ * MissingForegroundServiceTypeException. Heavy work runs off the main thread.
  */
 class GhostyVpnService : VpnService() {
 
@@ -55,7 +55,7 @@ class GhostyVpnService : VpnService() {
         (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(chan)
         val notif = Notification.Builder(this, "ghosty")
             .setContentTitle("Ghosty")
-            .setContentText("Туннель активен")
+            .setContentText("Подключение…")
             .setSmallIcon(android.R.drawable.ic_dialog_info)
             .build()
         val type = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
@@ -71,49 +71,44 @@ class GhostyVpnService : VpnService() {
 
     override fun onStartCommand(intent: android.content.Intent?, flags: Int, startId: Int): Int {
         val prefs = Prefs(this)
-        val allConfigs = SubscriptionParser.parse(prefs.subscriptionRaw ?: "")
+        val allConfigs = loadConfigs(prefs)
         if (allConfigs.isEmpty()) {
             report(false, "Список узлов пуст — нажмите «Обновить узлы»")
             stopSelf()
             return START_NOT_STICKY
         }
         val antiDpi = AntiDpiProvider.get(prefs.antiDpiMode)
-        val scheduler = ConfigScheduler(allConfigs)
-        // Start from the user-selected node (or the first), then rotate on failure.
-        val startId = prefs.selectedConfigId
-        val initial = allConfigs.firstOrNull { it.id == startId } ?: allConfigs.first()
 
-        // 1. Create the TUN interface. Consent is granted via VpnService.prepare().
-        val tun = try {
-            establishTunnel() ?: throw RuntimeException("Не удалось создать VPN-интерфейс")
-        } catch (e: Exception) {
-            e.printStackTrace()
-            report(false, "Ошибка VPN: ${e.message}")
-            stopSelf()
-            return START_NOT_STICKY
-        }
-        fd = tun
-
-        // 2+3. Heavy work — download cores, launch sing-box, start the TUN forwarder.
+        // Heavy work — probe nodes in parallel, download cores, launch sing-box.
         scope.launch {
             try {
-                // Load the hev native bridge (downloads + extracts .so on first run).
-                HevLoader.ensureLoaded(this@GhostyVpnService)
+                report(false, "Проверка узлов…")
 
-                var current: ProxyConfig? = initial
-                var retries = 0
-                while (current != null && retries < allConfigs.size && !stopping) {
-                    runNode(current, antiDpi, tun)
-                    // runNode blocks until sing-box exits. If we got here, the
-                    // node failed (or the service is stopping). Rotate to next.
-                    if (stopping) break
-                    retries++
-                    runCatching { process?.destroy() }
-                    runCatching { if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService() }
-                    Thread.sleep(500)
-                    current = scheduler.rotate(current)
+                // 1. Probe all nodes in parallel. Returns the first working node.
+                val winner = NodeProber.probeAll(this@GhostyVpnService, allConfigs, antiDpi)
+                if (winner == null) {
+                    report(false, "Нет доступных узлов — обновите список")
+                    stopSelf()
+                    return@launch
                 }
-                if (!stopping) {
+
+                // 2. A working node is found — now bring up the VPN interface.
+                val tun = try {
+                    establishTunnel() ?: throw RuntimeException("Не удалось создать VPN-интерфейс")
+                } catch (e: Exception) {
+                    e.printStackTrace()
+                    report(false, "Ошибка VPN: ${e.message}")
+                    stopSelf()
+                    return@launch
+                }
+                fd = tun
+
+                // 3. Load the hev native bridge, then run sing-box + hev for the winner.
+                HevLoader.ensureLoaded(this@GhostyVpnService)
+                runNode(winner, antiDpi, tun)
+                // runNode blocks until sing-box exits (node failed). Re-probe for a new node.
+                if (stopping) return@launch
+                if (!reconnect(allConfigs, antiDpi, tun, winner)) {
                     report(false, "Все узлы недоступны — обновите список")
                     stopSelf()
                 }
@@ -127,15 +122,33 @@ class GhostyVpnService : VpnService() {
     }
 
     /**
-     * Launches sing-box for [config] and starts the hev forwarder, then blocks
-     * until sing-box exits.
+     * Re-probes [allConfigs] excluding [dead], then runs the new winner on the
+     * existing [tun]. Returns true if a working node was found and took over;
+     * false if every node failed (caller should stop).
+     */
+    private suspend fun reconnect(
+        allConfigs: List<ProxyConfig>,
+        antiDpi: com.ghosty.bypass.core.AntiDpiSettings,
+        tun: ParcelFileDescriptor,
+        dead: ProxyConfig
+    ): Boolean {
+        val candidates = allConfigs.filter { it.id != dead.id }
+        report(false, "Проверка узлов…")
+        val next = NodeProber.probeAll(this, candidates, antiDpi) ?: return false
+        runCatching { process?.destroy() }
+        runCatching { if (TProxyService.TProxyIsRunning()) TProxyService.TProxyStopService() }
+        runNode(next, antiDpi, tun)
+        return true
+    }
+
+    /**
+     * Launches sing-box for [config] (SOCKS5 on [SOCKS_PORT]) and starts the hev
+     * forwarder, then blocks until sing-box exits.
      *
-     * When the node is healthy, sing-box stays alive and this call blocks
-     * indefinitely in [Process.waitFor]; [onDestroy] cancels the coroutine and
-     * destroys the process to unblock it. If sing-box exits on its own (bad
-     * config, unreachable node, crash) this returns, reporting the failure so
-     * the caller rotates to the next node. Always returns false — the caller
-     * distinguishes healthy teardown via the [stopping] flag.
+     * When healthy, sing-box stays alive and this blocks indefinitely in
+     * [Process.waitFor]; [onDestroy] cancels the coroutine and destroys the
+     * process to unblock it. If sing-box exits on its own the node failed and
+     * the caller re-probes.
      */
     private fun runNode(
         config: ProxyConfig,
@@ -143,21 +156,27 @@ class GhostyVpnService : VpnService() {
         tun: ParcelFileDescriptor
     ): Boolean {
         val bin = CoreLauncher.prepare(this)
-        val cfg = CoreLauncher.writeConfig(this, config, antiDpi)
+        val cfg = CoreLauncher.writeConfig(this, config, antiDpi, com.ghosty.bypass.core.SingboxConfig.SOCKS_PORT)
         // Redirect stdout/stderr to a file — otherwise sing-box blocks once the
         // OS pipe buffer fills, silently killing the tunnel. The log helps
         // diagnose outbound failures.
-        val logFile = java.io.File(filesDir, "singbox.log")
+        val logFile = File(filesDir, "singbox.log")
         process = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
             .directory(filesDir)
             .redirectErrorStream(true)
             .redirectOutput(logFile)
             .start()
 
-        // Give sing-box a moment to bind its SOCKS5 listener before hev connects.
-        Thread.sleep(800)
+        // Wait for the SOCKS5 listener to come up instead of a fixed sleep.
+        if (!com.ghosty.bypass.core.Socks5Probe.waitForPort(
+            "127.0.0.1", com.ghosty.bypass.core.SingboxConfig.SOCKS_PORT, 5000
+        )) {
+            process?.destroy()
+            report(false, "Ядро не запустилось — переключение на следующий узел")
+            return false
+        }
 
-        val hevCfg = CoreLauncher.writeHevConfig(this)
+        val hevCfg = CoreLauncher.writeHevConfig(this, com.ghosty.bypass.core.SingboxConfig.SOCKS_PORT)
         val started = TProxyService.TProxyStartService(hevCfg.absolutePath, tun.fd)
         if (!started) {
             process?.destroy()
@@ -165,12 +184,22 @@ class GhostyVpnService : VpnService() {
         }
         report(true, null)
 
-        // Block until sing-box exits. If it exits on its own, the node/config
-        // failed — report failure so the caller rotates. The healthy case never
-        // returns here (it blocks until the service is destroyed).
         val exit = process!!.waitFor()
         report(false, "Ядро вышло (code=$exit) — переключение на следующий узел")
         return false
+    }
+
+    private fun loadConfigs(prefs: Prefs): List<ProxyConfig> {
+        // Prefer a user subscription; otherwise fall back to the bundled list.
+        val raw = prefs.subscriptionRaw
+            ?: readBundledSubscription()
+        return SubscriptionParser.parse(raw ?: "")
+    }
+
+    private fun readBundledSubscription(): String? = try {
+        assets.open("nodes.txt").bufferedReader().use { it.readText() }
+    } catch (e: Exception) {
+        null
     }
 
     private fun establishTunnel(): ParcelFileDescriptor? =

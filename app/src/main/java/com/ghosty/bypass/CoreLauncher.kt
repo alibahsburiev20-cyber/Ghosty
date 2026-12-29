@@ -69,8 +69,14 @@ object CoreLauncher {
     }
 
     /** Writes the sing-box config (SOCKS inbound + proxy outbound) to a file. */
-    fun writeConfig(context: Context, config: ProxyConfig, antiDpi: AntiDpiSettings, socksPort: Int = SingboxConfig.SOCKS_PORT): File {
-        val out = File(context.filesDir, "config.json")
+    fun writeConfig(
+        context: Context,
+        config: ProxyConfig,
+        antiDpi: AntiDpiSettings,
+        socksPort: Int = SingboxConfig.SOCKS_PORT,
+        configName: String = "config.json"
+    ): File {
+        val out = File(context.filesDir, configName)
         out.writeText(SingboxConfig.generate(config, antiDpi, socksPort))
         return out
     }

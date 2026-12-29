@@ -42,11 +42,11 @@ object NodeProber {
         context: Context,
         configs: List<ProxyConfig>,
         antiDpi: AntiDpiSettings,
-        maxConcurrent: Int = 24,
+        maxConcurrent: Int = 32,
         targetHost: String = "1.1.1.1",
         targetPort: Int = 80,
-        perNodeTimeoutMs: Long = 3000,
-        totalTimeoutMs: Long = 20000
+        perNodeTimeoutMs: Long = 2500,
+        totalTimeoutMs: Long = 12000
     ): ProxyConfig? = coroutineScope {
         val semaphore = Semaphore(maxConcurrent)
         val winner = MutableStateFlow<ProxyConfig?>(null)
@@ -90,7 +90,9 @@ object NodeProber {
         timeoutMs: Long
     ): Long? = withContext(Dispatchers.IO) {
         val bin = CoreLauncher.prepare(context)
-        val cfg = CoreLauncher.writeConfig(context, config, antiDpi, socksPort)
+        // Unique config + log files per probe so parallel sing-box processes
+        // never read/write the same files (that race made every probe fail).
+        val cfg = CoreLauncher.writeConfig(context, config, antiDpi, socksPort, "probe-$socksPort.json")
         val logFile = File(context.filesDir, "probe-$socksPort.log")
         val proc = try {
             ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
@@ -102,7 +104,7 @@ object NodeProber {
             return@withContext null
         }
         try {
-            if (!Socks5Probe.waitForPort("127.0.0.1", socksPort, 2000)) {
+            if (!Socks5Probe.waitForPort("127.0.0.1", socksPort, 1500)) {
                 return@withContext null
             }
             Socks5Probe.probe("127.0.0.1", socksPort, targetHost, targetPort, timeoutMs)
