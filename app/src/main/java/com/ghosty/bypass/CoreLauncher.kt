@@ -8,7 +8,7 @@ import com.ghosty.bypass.core.SingboxConfig
 import java.io.File
 import java.io.InputStream
 import java.util.zip.GZIPInputStream
-import kotlin.sync.withLock
+import kotlin.concurrent.withLock
 
 /**
  * Prepares the proxy core (sing-box) and the hev-socks5-tunnel helper config.
