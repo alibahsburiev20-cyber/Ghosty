@@ -48,3 +48,53 @@ dependencies {
     implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.7.3'
     testImplementation 'junit:junit:4.13.2'
 }
+
+// The native binaries are not stored in git: download them before the build.
+def singBoxVersion = '1.14.12'
+def hevVersion = '2.21.0'
+
+tasks.register('fetchNativeLibs') {
+    doLast {
+        def jni = file('src/main/jniLibs')
+        def tmp = new File(buildDir, 'native')
+        tmp.mkdirs()
+        def download = { String url, File target ->
+            if (!target.exists()) {
+                def part = new File(target.path + '.part')
+                new URL(url).withInputStream { input ->
+                    part.withOutputStream { output -> output << input }
+                }
+                if (!part.renameTo(target)) throw new GradleException("Cannot save ${target}")
+            }
+        }
+
+        def aar = new File(tmp, "hev-${hevVersion}.aar")
+        download("https://github.com/heiher/hev-socks5-tunnel/releases/download/${hevVersion}/hev-socks5-tunnel.aar", aar)
+
+        ['arm64-v8a': 'arm64', 'x86_64': 'amd64'].each { abi, arch ->
+            def dir = new File(jni, abi)
+            def name = "sing-box-${singBoxVersion}-android-${arch}"
+            def archive = new File(tmp, "${name}.tar.gz")
+            download("https://github.com/SagerNet/sing-box/releases/download/v${singBoxVersion}/${name}.tar.gz", archive)
+            copy {
+                from tarTree(archive)
+                include "${name}/sing-box"
+                eachFile { it.path = 'libsingbox.so' }
+                includeEmptyDirs = false
+                into dir
+            }
+            copy {
+                from zipTree(aar)
+                include "jni/${abi}/libhev-socks5-tunnel.so"
+                eachFile { it.path = 'libhev-socks5-tunnel.so' }
+                includeEmptyDirs = false
+                into dir
+            }
+            ['libsingbox.so', 'libhev-socks5-tunnel.so'].each { lib ->
+                if (!new File(dir, lib).exists()) throw new GradleException("Missing ${abi}/${lib}")
+            }
+        }
+    }
+}
+
+tasks.matching { it.name == 'preBuild' }.configureEach { dependsOn 'fetchNativeLibs' }

@@ -4,6 +4,7 @@ import android.content.Context
 import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.Socks5Probe
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -113,24 +114,33 @@ object NodeProber {
         targetPort: Int,
         timeoutMs: Long
     ): Long? = withContext(Dispatchers.IO) {
-        val bin = CoreLauncher.prepare(context)
-        val cfg = CoreLauncher.writeConfig(context, config, antiDpi, socksPort, "probe-$socksPort.json")
+        val cfgName = "probe-$socksPort.json"
         val logFile = File(context.filesDir, "probe-$socksPort.log")
-        val proc = try {
-            ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
+        var proc: Process? = null
+        try {
+            val bin = CoreLauncher.prepare(context)
+            val cfg = CoreLauncher.writeConfig(context, config, antiDpi, socksPort, cfgName)
+            val started = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(context.filesDir)
                 .redirectErrorStream(true)
                 .redirectOutput(logFile)
                 .start()
+            proc = started
+            if (!Socks5Probe.waitForPort("127.0.0.1", socksPort, 1500)) null
+            else Socks5Probe.probe("127.0.0.1", socksPort, targetHost, targetPort, timeoutMs)
+        } catch (e: CancellationException) {
+            throw e
         } catch (e: Exception) {
-            return@withContext null
-        }
-        try {
-            if (!Socks5Probe.waitForPort("127.0.0.1", socksPort, 1500)) return@withContext null
-            Socks5Probe.probe("127.0.0.1", socksPort, targetHost, targetPort, timeoutMs)
+            // An uncaught exception inside launch would kill the whole app.
+            e.printStackTrace()
+            null
         } finally {
-            runCatching { proc.destroy() }
-            runCatching { proc.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }
+            proc?.let { p ->
+                runCatching { p.destroy() }
+                runCatching { p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }
+            }
+            File(context.filesDir, cfgName).delete()
+            logFile.delete()
         }
     }
 }

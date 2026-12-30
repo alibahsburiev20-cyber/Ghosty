@@ -37,17 +37,20 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         GhostyVpnService.statusListener = { isRunning, error ->
-            val progress = error != null && error.startsWith("Проверка")
-            if (progress) statusText.text = error
-            else if (error != null) {
-                statusText.text = "Ошибка: $error"
-                connectBtn.setText(R.string.connect)
-            } else if (isRunning) {
-                statusText.text = "Туннель активен"
-                connectBtn.setText(R.string.disconnect)
-            } else if (!pendingConnect) {
-                statusText.text = "Отключено"
-                connectBtn.setText(R.string.connect)
+            // The service reports from a background thread; views may only be touched on the main one.
+            runOnUiThread {
+                val progress = error != null && error.startsWith("Проверка")
+                if (progress) statusText.text = error
+                else if (error != null) {
+                    statusText.text = "Ошибка: $error"
+                    connectBtn.setText(R.string.connect)
+                } else if (isRunning) {
+                    statusText.text = "Туннель активен"
+                    connectBtn.setText(R.string.disconnect)
+                } else if (!pendingConnect) {
+                    statusText.text = "Отключено"
+                    connectBtn.setText(R.string.connect)
+                }
             }
         }
         if (GhostyVpnService.running) {
