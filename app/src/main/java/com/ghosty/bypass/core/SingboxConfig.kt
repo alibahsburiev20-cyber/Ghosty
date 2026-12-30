@@ -72,7 +72,7 @@ object SingboxConfig {
             ProxyConfig.Protocol.VLESS -> vlessOutbound(c, antiDpi)
             ProxyConfig.Protocol.VMESS -> vmessOutbound(c, antiDpi)
             ProxyConfig.Protocol.SHADOWSOCKS -> ssOutbound(c)
-            ProxyConfig.Protocol.TROJAN -> trojanOutbound(c)
+            ProxyConfig.Protocol.TROJAN -> trojanOutbound(c, antiDpi)
             else -> """{ "type": "direct", "tag": "proxy" }"""
         }
     }
