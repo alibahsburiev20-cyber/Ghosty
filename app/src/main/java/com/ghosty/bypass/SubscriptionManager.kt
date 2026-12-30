@@ -11,13 +11,18 @@ import java.net.URL
 /** Public feeds are candidate sources; Ghosty independently probes candidates before saving. */
 object SubscriptionManager {
     private const val MAX_PUBLIC_CONFIGS = 500
+    private const val IGARECK = "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main"
+
+    // Order matters: once the limit is reached, later sources are not read.
     private val DEFAULT_SOURCES = listOf(
+        "$IGARECK/Vless-Reality-White-Lists-Rus-Mobile.txt",
+        "$IGARECK/BLACK_VLESS_RUS_mobile.txt",
+        "$IGARECK/BLACK_SS+All_RUS.txt",
         "https://radarhub.top/v2ray.txt",
         "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200.txt",
         "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt",
         "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt",
-        "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified.txt",
-        "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main/BLACK_VLESS_RUS_mobile.txt"
+        "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified.txt"
     )
 
     /** Fetch up to 500 unique configurations supported by Ghosty's current sing-box adapter. */

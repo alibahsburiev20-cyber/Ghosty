@@ -25,7 +25,8 @@ object SubscriptionParser {
         return source.lines()
             .map { it.trim() }
             .filter { it.isNotEmpty() }
-            .mapNotNull { parseLine(it) }
+            // One malformed line must not discard the whole subscription.
+            .mapNotNull { line -> runCatching { parseLine(line) }.getOrNull() }
     }
 
     private fun parseLine(line: String): ProxyConfig? = when {
@@ -45,7 +46,7 @@ object SubscriptionParser {
         val uuid = authority.substringBefore('@')
         val hostPort = authority.substringAfter('@')
         val server = hostPort.substringBefore(':')
-        val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        val port = hostPort.substringAfter(':').removeSuffix("/").toIntOrNull() ?: return null
         val transport = queryParam(query, "type")
         // sing-box 1.14.12 does not support the xhttp transport — drop those nodes.
         if (transport == "xhttp") return null
@@ -102,20 +103,15 @@ object SubscriptionParser {
         val withoutScheme = line.removePrefix("ss://")
         val name = decodeName(withoutScheme.substringAfterLast('#', "")) ?: "ss"
         val noName = if (withoutScheme.contains('#')) withoutScheme.substringBeforeLast('#') else withoutScheme
-        val authority = noName.substringBefore('?')
-        val at = authority.indexOf('@')
-        val (method, pass) = if (at >= 0) {
-            val userinfo = authority.substring(0, at)
-            val decoded = safeDecodeBase64(userinfo) ?: userinfo
-            val (m, p) = decoded.split(':', limit = 2)
-            m to p
-        } else {
-            val (m, rest) = authority.split(':', limit = 2)
-            val hp = rest.substringBefore('@')
-            val (_, p) = hp.split(':', limit = 2)
-            m to p
-        }
-        val hostPort = if (at >= 0) authority.substring(at + 1) else authority.substringAfter('@')
+        val body = noName.substringBefore('?').removeSuffix("/")
+        // Legacy links encode the whole "method:password@host:port" part in base64.
+        val authority = if (body.contains('@')) body else safeDecodeBase64(body) ?: body
+        val at = authority.lastIndexOf('@')
+        if (at < 0) return null
+        val userinfo = authority.substring(0, at)
+        val plain = if (userinfo.contains(':')) userinfo else safeDecodeBase64(userinfo) ?: decodeName(userinfo) ?: return null
+        val (method, pass) = plain.split(':', limit = 2)
+        val hostPort = authority.substring(at + 1)
         val server = hostPort.substringBefore(':')
         val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
         return ProxyConfig(
@@ -140,7 +136,7 @@ object SubscriptionParser {
         val pass = authority.substring(0, at)
         val hostPort = authority.substring(at + 1)
         val server = hostPort.substringBefore(':')
-        val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        val port = hostPort.substringAfter(':').removeSuffix("/").toIntOrNull() ?: return null
         return ProxyConfig(
             id = "trojan-$pass-$server-$port",
             protocol = ProxyConfig.Protocol.TROJAN,
@@ -153,9 +149,11 @@ object SubscriptionParser {
         )
     }
 
+    /** Query values arrive percent-encoded (a ws path "/ws" is written "%2Fws"). */
     private fun queryParam(query: String, key: String): String? =
         query.split('&').firstOrNull { it.substringBefore('=') == key }
             ?.substringAfter('=')
+            ?.let { decodeName(it) }
 
     private fun jsonField(json: String, key: String): String? {
         // VMess exporters commonly encode port/aid as JSON numbers, while
