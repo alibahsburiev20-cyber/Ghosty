@@ -123,17 +123,17 @@ object SingboxConfig {
         lines.add("\"server\": \"${esc(c.server)}\"")
         lines.add("\"server_port\": ${c.port}")
         lines.add("\"password\": \"${esc(c.password ?: "")}\"")
-        lines.add(tlsBlock(c, antiDpi))
+        // Trojan runs over TLS unless a node says otherwise.
+        lines.add(tlsBlock(c, antiDpi, c.security ?: "tls"))
         return jsonObject(lines)
     }
 
     /**
      * Builds the "tls": { ... } block for vless/vmess/trojan.
-     * Nodes without TLS/reality get "tls": { "enabled": false } — they do NOT
+     * VLESS/VMess nodes without TLS/reality get "tls": { "enabled": false } — they do NOT
      * receive TLS by default, so plain nodes stay plain.
      */
-    private fun tlsBlock(c: ProxyConfig, antiDpi: AntiDpiSettings): String {
-        val security = c.security
+    private fun tlsBlock(c: ProxyConfig, antiDpi: AntiDpiSettings, security: String? = c.security): String {
         val sni = esc(c.sni ?: c.server)
         val fp = esc(c.fingerprint ?: "chrome")
         return when (security) {

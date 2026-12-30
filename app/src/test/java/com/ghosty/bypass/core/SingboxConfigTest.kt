@@ -36,9 +36,10 @@ class SingboxConfigTest {
 
     @Test
     fun inboundHasNoSniffFields() {
-        // sniff / sniff_override_destination were removed in 1.14.12.
+        // The legacy inbound fields are gone; the route "sniff" action is still expected.
         val cfg = SingboxConfig.generate(vless(), antiDpi())
-        assertFalse(cfg.contains("sniff"))
+        assertFalse(cfg.contains("\"sniff\":"))
+        assertFalse(cfg.contains("sniff_override_destination"))
     }
 
     @Test
