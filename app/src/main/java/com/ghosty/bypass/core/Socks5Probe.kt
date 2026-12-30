@@ -13,7 +13,8 @@ import java.net.Socket
  * returns null, meaning the node is dead for this target.
  *
  * Pure Kotlin / java.net — no Android dependency, so it is unit-testable on the
- * JVM against a local SOCKS5 server.
+ * JVM against a local SOCKS5 server. Uses DataInputStream.readFully instead of
+ * InputStream.readNBytes (only available from API 33) so it runs on minSdk 24.
  */
 object Socks5Probe {
 
@@ -34,13 +35,14 @@ object Socks5Probe {
             socket.connect(InetSocketAddress(host, port), timeoutMs.toInt())
             socket.soTimeout = timeoutMs.toInt()
             val out = socket.getOutputStream()
-            val inp = socket.getInputStream()
+            val din = java.io.DataInputStream(socket.getInputStream())
 
             // 1. Greeting: VER=5, 1 method, method 0 (no auth).
             out.write(byteArrayOf(5, 1, 0))
             out.flush()
-            val greeting = inp.readNBytes(2)
-            if (greeting.size < 2 || greeting[0].toInt() != 5) return null
+            val greeting = ByteArray(2)
+            din.readFully(greeting)
+            if (greeting[0].toInt() != 5) return null
             if (greeting[1].toInt() != 0) return null // server demands auth we cannot provide
 
             // 2. CONNECT request for an IPv4 target.
@@ -57,8 +59,9 @@ object Socks5Probe {
             out.flush()
 
             // 3. Reply: VER, REP, RSV, ATYP + bound addr/port.
-            val rep = inp.readNBytes(4)
-            if (rep.size < 4 || rep[0].toInt() != 5) return null
+            val rep = ByteArray(4)
+            din.readFully(rep)
+            if (rep[0].toInt() != 5) return null
             if (rep[1].toInt() != 0) return null // SOCKS error code
             return (System.nanoTime() - start) / 1_000_000
         } catch (e: Exception) {

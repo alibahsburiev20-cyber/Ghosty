@@ -30,6 +30,15 @@ android {
             minifyEnabled false
         }
     }
+
+    packaging {
+        jniLibs {
+            // Keep .so files packed per-ABI without extracting to a flat dir;
+            // the system then extracts them to applicationInfo.nativeLibraryDir
+            // where CoreLauncher/HevLoader run them from (required on targetSdk 29+).
+            useLegacyPackaging = true
+        }
+    }
 }
 
 dependencies {

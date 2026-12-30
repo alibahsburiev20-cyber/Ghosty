@@ -1,14 +1,18 @@
 package com.ghosty.bypass.core
 
 /**
- * Generates a sing-box configuration with a local SOCKS5 inbound (no TUN).
+ * Generates a sing-box 1.14.12 configuration with a local SOCKS5 inbound (no TUN).
  *
  * The TUN is created by Android's VpnService and forwarded to this SOCKS5
  * inbound by the hev-socks5-tunnel helper, so sing-box never needs to create a
  * TUN interface itself (which is impossible on Android without root).
  *
- * The outbound is built per protocol and per transport/security so VLESS
- * reality/ws/grpc/xhttp, VMESS, shadowsocks and trojan nodes all connect.
+ * The config follows the sing-box 1.14.12 schema:
+ *  - outbound port field is `server_port` (not `port`);
+ *  - DNS uses the new `servers` array (`type`/`server`/`detour`/`tag`);
+ *  - inbound has no `sniff` / `sniff_override_destination`;
+ *  - shadowsocks outbound type is `shadowsocks` (not `ss`);
+ *  - route uses `sniff` action + `hijack-dns` logical rule + `default_domain_resolver`.
  *
  * Pure Kotlin — no Android dependencies, so it is unit-testable on the JVM.
  */
@@ -23,21 +27,20 @@ object SingboxConfig {
           "log": { "level": "info" },
           "dns": {
             "servers": [
-              { "tag": "remote-dns", "address": "1.1.1.1", "detour": "proxy" },
-              { "tag": "ru-dns", "address": "8.8.8.8" }
+              { "type": "https", "tag": "remote-dns", "server": "1.1.1.1", "detour": "proxy" },
+              { "type": "udp", "tag": "ru-dns", "server": "77.88.8.8" }
             ],
             "rules": [
-              { "domain_suffix": [".ru", ".su", ".rf"], "server": "ru-dns" }
-            ]
+              { "domain_suffix": [".ru", ".su", ".xn--p1ai"], "server": "ru-dns" }
+            ],
+            "final": "remote-dns"
           },
           "inbounds": [
             {
               "type": "socks",
               "tag": "socks",
               "listen": "127.0.0.1",
-              "listen_port": ${socksPort},
-              "sniff": true,
-              "sniff_override_destination": true
+              "listen_port": ${socksPort}
             }
           ],
           "outbounds": [
@@ -47,11 +50,18 @@ object SingboxConfig {
           ],
           "route": {
             "rules": [
-              { "domain_suffix": [".ru", ".su", ".rf"], "action": "direct" },
-              { "ip_is_private": true, "action": "direct" }
+              { "action": "sniff" },
+              {
+                "type": "logical",
+                "mode": "or",
+                "rules": [ { "protocol": "dns" }, { "port": 53 } ],
+                "action": "hijack-dns"
+              },
+              { "ip_is_private": true, "outbound": "direct" },
+              { "domain_suffix": [".ru", ".su", ".xn--p1ai"], "outbound": "direct" }
             ],
             "final": "proxy",
-            "auto_detect_interface": true
+            "default_domain_resolver": "ru-dns"
           }
         }
         """.trimIndent()
@@ -72,10 +82,9 @@ object SingboxConfig {
         lines.add("\"type\": \"vless\"")
         lines.add("\"tag\": \"proxy\"")
         lines.add("\"server\": \"${esc(c.server)}\"")
-        lines.add("\"port\": ${c.port}")
+        lines.add("\"server_port\": ${c.port}")
         lines.add("\"uuid\": \"${esc(c.uuid ?: "")}\"")
         if (!c.flow.isNullOrEmpty()) lines.add("\"flow\": \"${esc(c.flow)}\"")
-        lines.add("\"packet_encoding\": \"xudp\"")
         lines.add(tlsBlock(c, antiDpi))
         val t = transportBlock(c)
         if (t != null) lines.add(t)
@@ -87,7 +96,7 @@ object SingboxConfig {
         lines.add("\"type\": \"vmess\"")
         lines.add("\"tag\": \"proxy\"")
         lines.add("\"server\": \"${esc(c.server)}\"")
-        lines.add("\"port\": ${c.port}")
+        lines.add("\"server_port\": ${c.port}")
         lines.add("\"uuid\": \"${esc(c.uuid ?: "")}\"")
         lines.add("\"security\": \"auto\"")
         lines.add(tlsBlock(c, antiDpi))
@@ -98,29 +107,33 @@ object SingboxConfig {
 
     private fun ssOutbound(c: ProxyConfig): String {
         val lines = mutableListOf<String>()
-        lines.add("\"type\": \"ss\"")
+        lines.add("\"type\": \"shadowsocks\"")
         lines.add("\"tag\": \"proxy\"")
         lines.add("\"server\": \"${esc(c.server)}\"")
-        lines.add("\"port\": ${c.port}")
+        lines.add("\"server_port\": ${c.port}")
         lines.add("\"method\": \"${esc(c.security ?: "aes-256-gcm")}\"")
         lines.add("\"password\": \"${esc(c.password ?: "")}\"")
         return jsonObject(lines)
     }
 
-    private fun trojanOutbound(c: ProxyConfig): String {
+    private fun trojanOutbound(c: ProxyConfig, antiDpi: AntiDpiSettings): String {
         val lines = mutableListOf<String>()
         lines.add("\"type\": \"trojan\"")
         lines.add("\"tag\": \"proxy\"")
         lines.add("\"server\": \"${esc(c.server)}\"")
-        lines.add("\"port\": ${c.port}")
+        lines.add("\"server_port\": ${c.port}")
         lines.add("\"password\": \"${esc(c.password ?: "")}\"")
-        lines.add(tlsBlock(c, AntiDpiSettings(false, 0, false, false, false)))
+        lines.add(tlsBlock(c, antiDpi))
         return jsonObject(lines)
     }
 
-    /** Builds the "tls": { ... } block for vless/vmess/trojan. */
+    /**
+     * Builds the "tls": { ... } block for vless/vmess/trojan.
+     * Nodes without TLS/reality get "tls": { "enabled": false } — they do NOT
+     * receive TLS by default, so plain nodes stay plain.
+     */
     private fun tlsBlock(c: ProxyConfig, antiDpi: AntiDpiSettings): String {
-        val security = c.security ?: "tls"
+        val security = c.security
         val sni = esc(c.sni ?: c.server)
         val fp = esc(c.fingerprint ?: "chrome")
         return when (security) {
@@ -140,14 +153,20 @@ object SingboxConfig {
                   "utls": { "enabled": true, "fingerprint": "$fp" }$frag
                 }""".trimIndent()
             }
-            else -> """"tls": { "enabled": false }"""
+            else -> """ "tls": { "enabled": false }"""
         }
     }
 
-    /** Builds the "transport": { ... } block, or null for plain tcp. */
+    /**
+     * Builds the "transport": { ... } block, or null for plain tcp.
+     * `type=raw` is treated as plain tcp (returns null). `xhttp` is not
+     * supported by sing-box 1.14.12 and is filtered out upstream, but if it
+     * ever reaches here it is treated as plain tcp rather than emitting an
+     * invalid transport.
+     */
     private fun transportBlock(c: ProxyConfig): String? {
         val t = c.transport
-        if (t.isNullOrEmpty() || t == "tcp") return null
+        if (t.isNullOrEmpty() || t == "tcp" || t == "raw") return null
         val path = esc(c.path ?: "/")
         val host = esc(c.host ?: c.sni ?: c.server)
         return when (t) {
@@ -163,13 +182,13 @@ object SingboxConfig {
               "service_name": "${esc(c.serviceName ?: "")}",
               "permit_without_stream": true
             }""".trimIndent()
-            "xhttp", "h2", "http" -> """
+            "http", "h2" -> """
             "transport": {
               "type": "http",
               "path": "$path",
               "host": ["$host"]
             }""".trimIndent()
-            else -> """"transport": { "type": "$t" }"""
+            else -> """ "transport": { "type": "$t" }"""
         }
     }
 

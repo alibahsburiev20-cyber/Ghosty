@@ -35,6 +35,31 @@ class SingboxConfigTest {
     }
 
     @Test
+    fun inboundHasNoSniffFields() {
+        // sniff / sniff_override_destination were removed in 1.14.12.
+        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        assertFalse(cfg.contains("sniff"))
+    }
+
+    @Test
+    fun dnsUsesNewServersFormat() {
+        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        assertTrue(cfg.contains("\"dns\""))
+        assertTrue(cfg.contains("\"type\": \"https\""))
+        assertTrue(cfg.contains("\"detour\": \"proxy\""))
+        // old "address" DNS field must be gone.
+        assertFalse(cfg.contains("\"address\": \"1.1.1.1\""))
+    }
+
+    @Test
+    fun routeHasSniffAndHijackDns() {
+        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        assertTrue(cfg.contains("\"action\": \"sniff\""))
+        assertTrue(cfg.contains("hijack-dns"))
+        assertTrue(cfg.contains("default_domain_resolver"))
+    }
+
+    @Test
     fun vlessWsOutbound() {
         val cfg = SingboxConfig.generate(vless(transport = "ws", path = "/ws", host = "ex.com"), antiDpi())
         assertTrue(cfg.contains("\"type\": \"vless\""))
@@ -42,6 +67,13 @@ class SingboxConfigTest {
         assertTrue(cfg.contains("\"type\": \"ws\""))
         assertTrue(cfg.contains("\"path\": \"/ws\""))
         assertTrue(cfg.contains("\"Host\": \"ex.com\""))
+    }
+
+    @Test
+    fun outboundUsesServerPortNotPort() {
+        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        assertTrue("outbound port field must be server_port", cfg.contains("\"server_port\": 443"))
+        assertFalse("\"port\": 443 must not appear in outbounds", cfg.contains("\"port\": 443"))
     }
 
     @Test
@@ -62,14 +94,23 @@ class SingboxConfigTest {
     }
 
     @Test
-    fun ssOutbound() {
+    fun nodeWithoutTlsStaysPlain() {
+        // A node with no security must NOT receive TLS by default.
+        val cfg = SingboxConfig.generate(vless(security = null, transport = null), antiDpi())
+        assertTrue(cfg.contains("\"tls\": { \"enabled\": false }"))
+        assertFalse(cfg.contains("\"server_name\": \"example.com\""))
+    }
+
+    @Test
+    fun ssOutboundUsesShadowsocksType() {
         val ss = ProxyConfig(
             id = "s", protocol = ProxyConfig.Protocol.SHADOWSOCKS, name = "n",
             server = "9.9.9.9", port = 8388, password = "pass",
             security = "aes-256-gcm", raw = ""
         )
         val cfg = SingboxConfig.generate(ss, antiDpi())
-        assertTrue(cfg.contains("\"type\": \"ss\""))
+        assertTrue(cfg.contains("\"type\": \"shadowsocks\""))
+        assertFalse(cfg.contains("\"type\": \"ss\""))
         assertTrue(cfg.contains("\"method\": \"aes-256-gcm\""))
         assertTrue(cfg.contains("\"password\": \"pass\""))
     }
@@ -85,6 +126,13 @@ class SingboxConfigTest {
         assertTrue(cfg.contains("\"type\": \"trojan\""))
         assertTrue(cfg.contains("\"password\": \"pw\""))
         assertTrue(cfg.contains("\"server_name\": \"sni.com\""))
+    }
+
+    @Test
+    fun rawTransportIsTreatedAsTcp() {
+        // type=raw must not emit a transport block (treated as plain tcp).
+        val cfg = SingboxConfig.generate(vless(transport = "raw"), antiDpi())
+        assertFalse(cfg.contains("\"transport\""))
     }
 
     @Test

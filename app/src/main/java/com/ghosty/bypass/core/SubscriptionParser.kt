@@ -46,6 +46,9 @@ object SubscriptionParser {
         val hostPort = authority.substringAfter('@')
         val server = hostPort.substringBefore(':')
         val port = hostPort.substringAfter(':').toIntOrNull() ?: return null
+        val transport = queryParam(query, "type")
+        // sing-box 1.14.12 does not support the xhttp transport — drop those nodes.
+        if (transport == "xhttp") return null
         return ProxyConfig(
             id = "vless-$uuid-$server-$port",
             protocol = ProxyConfig.Protocol.VLESS,
@@ -55,8 +58,8 @@ object SubscriptionParser {
             uuid = uuid,
             sni = queryParam(query, "sni"),
             security = queryParam(query, "security"),
-            network = queryParam(query, "type"),
-            transport = queryParam(query, "type"),
+            network = transport,
+            transport = transport,
             path = queryParam(query, "path"),
             serviceName = queryParam(query, "serviceName"),
             fingerprint = queryParam(query, "fp"),
@@ -75,6 +78,9 @@ object SubscriptionParser {
         val port = jsonField(json, "port")?.toIntOrNull() ?: return null
         val id = jsonField(json, "id") ?: return null
         val name = jsonField(json, "ps") ?: "vmess"
+        val transport = jsonField(json, "net")
+        // sing-box 1.14.12 does not support the xhttp transport — drop those nodes.
+        if (transport == "xhttp") return null
         return ProxyConfig(
             id = "vmess-$id-$server-$port",
             protocol = ProxyConfig.Protocol.VMESS,
@@ -84,7 +90,7 @@ object SubscriptionParser {
             uuid = id,
             sni = jsonField(json, "sni"),
             security = jsonField(json, "tls"),
-            transport = jsonField(json, "net"),
+            transport = transport,
             path = jsonField(json, "path"),
             host = jsonField(json, "host"),
             fingerprint = jsonField(json, "fp"),

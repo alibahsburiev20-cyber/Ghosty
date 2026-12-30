@@ -1,44 +1,29 @@
 package com.ghosty.bypass
 
 import android.os.Build
-import java.io.File
-import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
 
 /**
- * Downloads and loads the hev-socks5-tunnel native library at runtime.
+ * Loads the hev-socks5-tunnel native library shipped inside the APK.
  *
- * The library is shipped inside the hev-socks5-tunnel.aar release asset
- * (https://github.com/heiher/hev-socks5-tunnel). The AAR cannot be committed
- * to the repo (release assets live on a CDN that is not reachable from the
- * build sandbox), so the app fetches it on first connect, extracts the .so for
- * the device ABI, and System.load()s it. The loaded library registers its JNI
- * natives to hev.htproxy.TProxyService (see that class).
+ * The library (`libhev-socks5-tunnel.so`) is bundled in `jniLibs/` and extracted
+ * by the system to the app's native library dir. It is loaded once with
+ * [System.loadLibrary]; when it loads, its JNI_OnLoad registers the natives to
+ * hev.htproxy.TProxyService (see that class).
  *
- * The downloaded AAR and extracted .so are cached in the app's private files
- * dir so subsequent connects start instantly without re-downloading.
+ * Loading via System.loadLibrary (rather than downloading an AAR at runtime)
+ * means the forwarder is always present in the APK — no network needed at
+ * connect time, which removes a major source of "VPN turns on then drops".
  */
 object HevLoader {
-    private const val HEV_VERSION = "2.21.0"
-    private const val AAR_URL =
-        "https://github.com/heiher/hev-socks5-tunnel/releases/download/$HEV_VERSION/hev-socks5-tunnel.aar"
-    private const val LIB_NAME = "libhev-socks5-tunnel.so"
+    private const val LIB_NAME = "hev-socks5-tunnel"
 
     @Volatile
     private var loaded: Boolean = false
 
-    /** Ensure the native library is downloaded, extracted and loaded. */
-    fun ensureLoaded(context: android.content.Context): Boolean {
+    /** Ensure the native library is loaded. Returns true once loaded. */
+    fun ensureLoaded(): Boolean {
         if (loaded) return true
-        val soFile = soFile(context)
-        if (!soFile.exists() || soFile.length() < 10_000) {
-            runCatching { downloadAndExtract(context, soFile) }
-                .onFailure { e ->
-                    e.printStackTrace()
-                    throw RuntimeException("Не удалось получить форвардер туннеля (сбой скачивания): ${e.message}", e)
-                }
-        }
-        runCatching { System.load(soFile.absolutePath) }
+        runCatching { System.loadLibrary(LIB_NAME) }
             .onFailure { e ->
                 e.printStackTrace()
                 throw RuntimeException("Не удалось загрузить форвардер туннеля: ${e.message}", e)
@@ -47,40 +32,12 @@ object HevLoader {
         return true
     }
 
-    private fun soFile(context: android.content.Context): File =
-        File(context.filesDir, LIB_NAME)
-
-    /** Download the AAR (a zip) and extract the .so for the current ABI. */
-    private fun downloadAndExtract(context: android.content.Context, out: File) {
-        val abi = currentAbi()
-        val aarFile = File(context.filesDir, "hev-$HEV_VERSION.aar")
-        download(AAR_URL, aarFile)
-        ZipInputStream(aarFile.inputStream().buffered()).use { zis ->
-            var entry: ZipEntry? = zis.nextEntry
-            while (entry != null) {
-                val name = entry.name ?: ""
-                if (name.endsWith("/$LIB_NAME") && name.contains(abi)) {
-                    out.outputStream().use { zis.copyTo(it) }
-                    break
-                }
-                entry = zis.nextEntry
-            }
-        }
-        aarFile.delete()
-        if (!out.exists() || out.length() < 10_000) {
-            throw RuntimeException("Для этой архитектуры ($abi) нет native-библиотеки hev")
-        }
-    }
-
-    private fun currentAbi(): String = when {
+    /** Kept for ABI diagnostics; not required for loadLibrary (the system picks the right ABI). */
+    fun currentAbi(): String = when {
         Build.SUPPORTED_ABIS.contains("arm64-v8a") -> "arm64-v8a"
         Build.SUPPORTED_ABIS.contains("armeabi-v7a") -> "armeabi-v7a"
         Build.SUPPORTED_ABIS.contains("x86_64") -> "x86_64"
         Build.SUPPORTED_ABIS.contains("x86") -> "x86"
         else -> "arm64-v8a"
-    }
-
-    private fun download(url: String, out: File) {
-        MirrorDownloader.download(url, out, connectTimeoutMs = 30_000, readTimeoutMs = 120_000)
     }
 }

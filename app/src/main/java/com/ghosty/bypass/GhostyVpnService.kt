@@ -103,7 +103,7 @@ class GhostyVpnService : VpnService() {
                 fd = tun
 
                 // 3. Load the hev native bridge, then run sing-box + hev for the winner.
-                HevLoader.ensureLoaded(this@GhostyVpnService)
+                HevLoader.ensureLoaded()
                 runNode(winner, antiDpi, tun)
                 // runNode blocks until sing-box exits (node failed). Re-probe for a new node.
                 if (stopping) return@launch
@@ -235,14 +235,19 @@ class GhostyVpnService : VpnService() {
         null
     }
 
-    private fun establishTunnel(): ParcelFileDescriptor? =
-        Builder()
+    private fun establishTunnel(): ParcelFileDescriptor? {
+        // Exclude our own app from the VPN: otherwise sing-box's own traffic
+        // loops back into the TUN, never reaching the proxy (a traffic loop).
+        val selfPkg = packageName
+        return Builder()
             .setSession("Ghosty")
             .addAddress("172.19.0.2", 30)
             .addRoute("0.0.0.0", 0)
-            .addDnsServer("172.19.0.1")
+            .addDnsServer("1.1.1.1")
             .setMtu(1500)
+            .addDisallowedApplication(selfPkg)
             .establish()
+    }
 
     override fun onDestroy() {
         stopping = true
