@@ -3,4 +3,18 @@
     <string name="connect">Подключить</string>
     <string name="disconnect">Отключить</string>
     <string name="refresh">Обновить узлы</string>
+    <string name="mode_label">Режим</string>
+    <string name="privacy_label">Шифрование</string>
+
+    <string-array name="mode_labels">
+        <item>Просто ВПН</item>
+        <item>Обход белых списков</item>
+        <item>Зарубежный трафик</item>
+    </string-array>
+
+    <string-array name="privacy_labels">
+        <item>Без шифрования</item>
+        <item>Шифрование</item>
+        <item>Шифрование + максимум</item>
+    </string-array>
 </resources>

@@ -1,9 +1,10 @@
 package com.ghosty.bypass
 
 import android.content.Context
-import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ProxyConfig
+import com.ghosty.bypass.core.PrivacyLevel
 import com.ghosty.bypass.core.SingboxConfig
+import com.ghosty.bypass.core.VpnMode
 import java.io.File
 
 /**
@@ -33,12 +34,13 @@ object CoreLauncher {
     fun writeConfig(
         context: Context,
         config: ProxyConfig,
-        antiDpi: AntiDpiSettings,
+        mode: VpnMode = VpnMode.STANDARD,
+        privacy: PrivacyLevel = PrivacyLevel.OFF,
         socksPort: Int = SingboxConfig.SOCKS_PORT,
         configName: String = "config.json"
     ): File {
         val out = File(context.filesDir, configName)
-        out.writeText(SingboxConfig.generate(config, antiDpi, socksPort))
+        out.writeText(SingboxConfig.generate(config, mode, privacy, socksPort))
         return out
     }
 

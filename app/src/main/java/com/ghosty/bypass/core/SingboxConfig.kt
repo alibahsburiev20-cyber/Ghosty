@@ -20,8 +20,25 @@ object SingboxConfig {
 
     const val SOCKS_PORT = 1080
 
-    /** Generates a config whose SOCKS5 inbound listens on [socksPort] (defaults to [SOCKS_PORT]). */
-    fun generate(config: ProxyConfig, antiDpi: AntiDpiSettings = AntiDpiConfig.off(), socksPort: Int = SOCKS_PORT): String {
+    /**
+     * Generates a config whose SOCKS5 inbound listens on [socksPort] (defaults to [SOCKS_PORT]).
+     *
+     * [mode] selects the routing strategy (the app's three sections):
+     *  - [VpnMode.STANDARD] tunnels everything through the proxy;
+     *  - [VpnMode.WHITELIST_BYPASS] routes RU domains through the proxy (for
+     *    in-RU white-list blocking), foreign domains direct;
+     *  - [VpnMode.FOREIGN_BYPASS] routes foreign domains through the proxy (for
+     *    foreign-traffic restrictions), RU domains direct.
+     *
+     * [privacy] controls the anti-DPI obfuscation level (the "шифратор").
+     */
+    fun generate(
+        config: ProxyConfig,
+        mode: VpnMode = VpnMode.STANDARD,
+        privacy: PrivacyLevel = PrivacyLevel.OFF,
+        socksPort: Int = SOCKS_PORT
+    ): String {
+        val antiDpi = privacy.toAntiDpi()
         return """
         {
           "log": { "level": "info" },
@@ -48,21 +65,41 @@ object SingboxConfig {
             { "type": "direct", "tag": "direct" },
             { "type": "block", "tag": "block" }
           ],
-          "route": {
-            "rules": [
-              { "action": "sniff" },
-              {
-                "type": "logical",
-                "mode": "or",
-                "rules": [ { "protocol": "dns" }, { "port": 53 } ],
-                "action": "hijack-dns"
-              },
-              { "ip_is_private": true, "outbound": "direct" },
-              { "domain_suffix": [".ru", ".su", ".xn--p1ai"], "outbound": "direct" }
-            ],
-            "final": "proxy",
-            "default_domain_resolver": "ru-dns"
-          }
+          "route": ${buildRoute(mode)}
+        }
+        """.trimIndent()
+    }
+
+    /** Builds the "route" object according to the routing [mode]. */
+    private fun buildRoute(mode: VpnMode): String {
+        val ru = listOf(".ru", ".su", ".xn--p1ai")
+        val ruSuffix = ru.joinToString(", ") { "\"$it\"" }
+        val rules = mutableListOf<String>(
+            "{ \"action\": \"sniff\" }",
+            "{ \"type\": \"logical\", \"mode\": \"or\", \"rules\": [ { \"protocol\": \"dns\" }, { \"port\": 53 } ], \"action\": \"hijack-dns\" }",
+            "{ \"ip_is_private\": true, \"outbound\": \"direct\" }"
+        )
+        val finalOutbound = when (mode) {
+            // Everything through the proxy: a true VPN tunnel.
+            VpnMode.STANDARD -> "proxy"
+            // RU domains via proxy (bypass in-RU white-list blocks), foreign direct.
+            VpnMode.WHITELIST_BYPASS -> {
+                rules.add("{ \"domain_suffix\": [$ruSuffix], \"outbound\": \"proxy\" }")
+                "direct"
+            }
+            // Foreign domains via proxy (bypass foreign-traffic restriction), RU direct.
+            VpnMode.FOREIGN_BYPASS -> {
+                rules.add("{ \"domain_suffix\": [$ruSuffix], \"outbound\": \"direct\" }")
+                "proxy"
+            }
+        }
+        return """
+        {
+          "rules": [
+          ${rules.joinToString(",\n          ")}
+          ],
+          "final": "$finalOutbound",
+          "default_domain_resolver": "ru-dns"
         }
         """.trimIndent()
     }

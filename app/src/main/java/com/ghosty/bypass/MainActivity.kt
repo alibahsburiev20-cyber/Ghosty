@@ -3,12 +3,16 @@ package com.ghosty.bypass
 import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
+import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.Spinner
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
+import com.ghosty.bypass.core.PrivacyLevel
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SubscriptionParser
+import com.ghosty.bypass.core.VpnMode
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -18,6 +22,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var connectBtn: Button
     private lateinit var refreshBtn: Button
     private lateinit var listText: TextView
+    private lateinit var modeSpinner: Spinner
+    private lateinit var privacySpinner: Spinner
     private var configs: List<ProxyConfig> = emptyList()
     private var pendingConnect: Boolean = false
     private var refreshing: Boolean = false
@@ -30,9 +36,45 @@ class MainActivity : AppCompatActivity() {
         connectBtn = findViewById(R.id.connectBtn)
         refreshBtn = findViewById(R.id.refreshBtn)
         listText = findViewById(R.id.listText)
+        modeSpinner = findViewById(R.id.modeSpinner)
+        privacySpinner = findViewById(R.id.privacySpinner)
         refreshBtn.setOnClickListener { refresh() }
         connectBtn.setOnClickListener { toggleConnection() }
         listText.setOnClickListener { chooseNode() }
+
+        // Mode selector — the app's three "sections".
+        @Suppress("DEPRECATION")
+        modeSpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.mode_labels, android.R.layout.simple_spinner_item
+        ).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        modeSpinner.setSelection(
+            VpnMode.entries.indexOfFirst { it.key == Prefs(this).vpnMode.key }.coerceAtLeast(0)
+        )
+        modeSpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                Prefs(this@MainActivity).vpnMode = VpnMode.entries[position]
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
+        // Privacy (шифратор) selector.
+        @Suppress("DEPRECATION")
+        privacySpinner.adapter = ArrayAdapter.createFromResource(
+            this, R.array.privacy_labels, android.R.layout.simple_spinner_item
+        ).also {
+            it.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item)
+        }
+        privacySpinner.setSelection(
+            PrivacyLevel.entries.indexOfFirst { it.key == Prefs(this).privacyLevel.key }.coerceAtLeast(0)
+        )
+        privacySpinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) {
+                Prefs(this@MainActivity).privacyLevel = PrivacyLevel.entries[position]
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
 
         // Servers checked earlier are usable at once; a new scan runs only on request.
         val saved = SubscriptionParser.parse(Prefs(this).subscriptionRaw ?: "")
@@ -62,7 +104,7 @@ class MainActivity : AppCompatActivity() {
         statusText.text = when {
             progress -> error
             error != null -> "Ошибка: $error"
-            isRunning -> "Туннель активен"
+            isRunning -> "Туннель активен — ${Prefs(this).vpnMode.label}"
             else -> "Отключено"
         }
         if (isRunning || progress) connectBtn.setText(R.string.disconnect)
@@ -117,7 +159,7 @@ class MainActivity : AppCompatActivity() {
                 runOnUiThread { setScanStatus("Проверяю ${all.size} серверов…") }
 
                 val found = NodeProber.probeWorking(
-                    applicationContext, all, AntiDpiProvider.get(prefs.antiDpiMode)
+                    applicationContext, all, prefs.privacyLevel
                 ) { partial ->
                     prefs.subscriptionRaw = partial.joinToString("\n") { it.raw }
                     runOnUiThread {

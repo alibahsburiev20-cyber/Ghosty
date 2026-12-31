@@ -1,9 +1,10 @@
 package com.ghosty.bypass
 
 import android.content.Context
-import com.ghosty.bypass.core.AntiDpiSettings
+import com.ghosty.bypass.core.PrivacyLevel
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.Socks5Probe
+import com.ghosty.bypass.core.VpnMode
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -36,7 +37,7 @@ object NodeProber {
     suspend fun probeWorking(
         context: Context,
         configs: List<ProxyConfig>,
-        antiDpi: AntiDpiSettings,
+        privacy: PrivacyLevel,
         wanted: Int = 30,
         totalTimeoutMs: Long = 90_000,
         onFound: (List<ProxyConfig>) -> Unit = {}
@@ -54,7 +55,7 @@ object NodeProber {
                 if (!reachability.withPermit { tcpOpen(config) }) return@launch
                 probes.withPermit {
                     if (enough.isCompleted) return@withPermit
-                    val latency = probeNode(context, config, antiDpi, nextPort(), 5000) ?: return@withPermit
+                    val latency = probeNode(context, config, privacy, nextPort(), 5000) ?: return@withPermit
                     synchronized(passed) {
                         if (passed.size < wanted) {
                             passed.add(latency to config)
@@ -84,7 +85,7 @@ object NodeProber {
     private suspend fun probeNode(
         context: Context,
         config: ProxyConfig,
-        antiDpi: AntiDpiSettings,
+        privacy: PrivacyLevel,
         socksPort: Int,
         timeoutMs: Long
     ): Long? = withContext(Dispatchers.IO) {
@@ -93,7 +94,8 @@ object NodeProber {
         var proc: Process? = null
         try {
             val bin = CoreLauncher.prepare(context)
-            val cfg = CoreLauncher.writeConfig(context, config, antiDpi, socksPort, cfgName)
+            // Probe in STANDARD mode: a genuine "all traffic via proxy" check.
+            val cfg = CoreLauncher.writeConfig(context, config, VpnMode.STANDARD, privacy, socksPort, cfgName)
             val started = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(context.filesDir)
                 .redirectErrorStream(true)

@@ -9,11 +9,12 @@ import android.net.VpnService
 import android.os.Build
 import android.os.IBinder
 import android.os.ParcelFileDescriptor
-import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ProxyConfig
+import com.ghosty.bypass.core.PrivacyLevel
 import com.ghosty.bypass.core.SingboxConfig
 import com.ghosty.bypass.core.Socks5Probe
 import com.ghosty.bypass.core.SubscriptionParser
+import com.ghosty.bypass.core.VpnMode
 import hev.htproxy.TProxyService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -72,17 +73,18 @@ class GhostyVpnService : VpnService() {
 
         val prefs = Prefs(this)
         val chosen = prefs.selectedConfigId
+        val mode = prefs.vpnMode
+        val privacy = prefs.privacyLevel
         val nodes = SubscriptionParser.parse(prefs.subscriptionRaw ?: "")
             .sortedBy { if (it.id == chosen) 0 else 1 }
         if (nodes.isEmpty()) {
             shutdown("Нет проверенных серверов — нажмите «Обновить узлы»")
             return START_NOT_STICKY
         }
-        val antiDpi = AntiDpiProvider.get(prefs.antiDpiMode)
 
         worker = scope.launch {
             try {
-                connect(nodes, antiDpi)
+                connect(nodes, mode, privacy)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -93,13 +95,13 @@ class GhostyVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun connect(nodes: List<ProxyConfig>, antiDpi: AntiDpiSettings) {
+    private fun connect(nodes: List<ProxyConfig>, mode: VpnMode, privacy: PrivacyLevel) {
         val bin = CoreLauncher.prepare(this)
         for ((index, node) in nodes.withIndex()) {
             if (stopping) return
             report(false, "Проверка: сервер ${index + 1} из ${nodes.size}…")
 
-            val cfg = CoreLauncher.writeConfig(this, node, antiDpi, SingboxConfig.SOCKS_PORT)
+            val cfg = CoreLauncher.writeConfig(this, node, mode, privacy, SingboxConfig.SOCKS_PORT)
             val proc = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
                 .directory(filesDir)
                 .redirectErrorStream(true)

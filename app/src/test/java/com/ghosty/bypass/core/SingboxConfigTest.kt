@@ -23,12 +23,9 @@ class SingboxConfigTest {
         fingerprint = fp, publicKey = pbk, shortId = sid, raw = ""
     )
 
-    private fun antiDpi(tlsFragment: Boolean = false) =
-        AntiDpiSettings(false, 0, tlsFragment, false, false)
-
     @Test
     fun hasSocksInbound() {
-        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"type\": \"socks\""))
         assertTrue(cfg.contains("127.0.0.1"))
         assertTrue(cfg.contains(SingboxConfig.SOCKS_PORT.toString()))
@@ -37,14 +34,14 @@ class SingboxConfigTest {
     @Test
     fun inboundHasNoSniffFields() {
         // The legacy inbound fields are gone; the route "sniff" action is still expected.
-        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD)
         assertFalse(cfg.contains("\"sniff\":"))
         assertFalse(cfg.contains("sniff_override_destination"))
     }
 
     @Test
     fun dnsUsesNewServersFormat() {
-        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"dns\""))
         assertTrue(cfg.contains("\"type\": \"https\""))
         assertTrue(cfg.contains("\"detour\": \"proxy\""))
@@ -54,7 +51,7 @@ class SingboxConfigTest {
 
     @Test
     fun routeHasSniffAndHijackDns() {
-        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"action\": \"sniff\""))
         assertTrue(cfg.contains("hijack-dns"))
         assertTrue(cfg.contains("default_domain_resolver"))
@@ -62,7 +59,7 @@ class SingboxConfigTest {
 
     @Test
     fun vlessWsOutbound() {
-        val cfg = SingboxConfig.generate(vless(transport = "ws", path = "/ws", host = "ex.com"), antiDpi())
+        val cfg = SingboxConfig.generate(vless(transport = "ws", path = "/ws", host = "ex.com"), privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"type\": \"vless\""))
         assertTrue(cfg.contains("\"transport\""))
         assertTrue(cfg.contains("\"type\": \"ws\""))
@@ -72,7 +69,7 @@ class SingboxConfigTest {
 
     @Test
     fun outboundUsesServerPortNotPort() {
-        val cfg = SingboxConfig.generate(vless(), antiDpi())
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD)
         assertTrue("outbound port field must be server_port", cfg.contains("\"server_port\": 443"))
         assertFalse("\"port\": 443 must not appear in outbounds", cfg.contains("\"port\": 443"))
     }
@@ -80,7 +77,8 @@ class SingboxConfigTest {
     @Test
     fun vlessRealityOutbound() {
         val cfg = SingboxConfig.generate(
-            vless(security = "reality", transport = null, pbk = "pubkey", sid = "abcd"), antiDpi()
+            vless(security = "reality", transport = null, pbk = "pubkey", sid = "abcd"),
+            privacy = PrivacyLevel.MAX
         )
         assertTrue(cfg.contains("\"reality\""))
         assertTrue(cfg.contains("\"public_key\": \"pubkey\""))
@@ -90,14 +88,14 @@ class SingboxConfigTest {
 
     @Test
     fun vlessTlsFragmentWhenEnabled() {
-        val cfg = SingboxConfig.generate(vless(security = "tls"), antiDpi(tlsFragment = true))
+        val cfg = SingboxConfig.generate(vless(security = "tls"), privacy = PrivacyLevel.MAX)
         assertTrue(cfg.contains("\"fragment\": true"))
     }
 
     @Test
     fun nodeWithoutTlsStaysPlain() {
         // A node with no security must NOT receive TLS by default.
-        val cfg = SingboxConfig.generate(vless(security = null, transport = null), antiDpi())
+        val cfg = SingboxConfig.generate(vless(security = null, transport = null), privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"tls\": { \"enabled\": false }"))
         assertFalse(cfg.contains("\"server_name\": \"example.com\""))
     }
@@ -109,7 +107,7 @@ class SingboxConfigTest {
             server = "9.9.9.9", port = 8388, password = "pass",
             security = "aes-256-gcm", raw = ""
         )
-        val cfg = SingboxConfig.generate(ss, antiDpi())
+        val cfg = SingboxConfig.generate(ss, privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"type\": \"shadowsocks\""))
         assertFalse(cfg.contains("\"type\": \"ss\""))
         assertTrue(cfg.contains("\"method\": \"aes-256-gcm\""))
@@ -123,7 +121,7 @@ class SingboxConfigTest {
             server = "2.2.2.2", port = 443, password = "pw",
             sni = "sni.com", raw = ""
         )
-        val cfg = SingboxConfig.generate(t, antiDpi())
+        val cfg = SingboxConfig.generate(t, privacy = PrivacyLevel.STANDARD)
         assertTrue(cfg.contains("\"type\": \"trojan\""))
         assertTrue(cfg.contains("\"password\": \"pw\""))
         assertTrue(cfg.contains("\"server_name\": \"sni.com\""))
@@ -132,14 +130,41 @@ class SingboxConfigTest {
     @Test
     fun rawTransportIsTreatedAsTcp() {
         // type=raw must not emit a transport block (treated as plain tcp).
-        val cfg = SingboxConfig.generate(vless(transport = "raw"), antiDpi())
+        val cfg = SingboxConfig.generate(vless(transport = "raw"), privacy = PrivacyLevel.STANDARD)
         assertFalse(cfg.contains("\"transport\""))
     }
 
     @Test
     fun socksPortIsConfigurable() {
-        val cfg = SingboxConfig.generate(vless(), antiDpi(), socksPort = 21080)
+        val cfg = SingboxConfig.generate(vless(), privacy = PrivacyLevel.STANDARD, socksPort = 21080)
         assertTrue("config should carry the custom SOCKS port", cfg.contains("\"listen_port\": 21080"))
         assertFalse("default port should not appear", cfg.contains("\"listen_port\": ${SingboxConfig.SOCKS_PORT}"))
+    }
+
+    @Test
+    fun standardModeTunnelsEverything() {
+        val cfg = SingboxConfig.generate(vless(), mode = VpnMode.STANDARD, privacy = PrivacyLevel.STANDARD)
+        assertTrue("STANDARD: all traffic final outbound is proxy", cfg.contains("\"final\": \"proxy\""))
+        assertFalse("STANDARD: no RU-specific rule needed", cfg.contains("\"domain_suffix\": [\".ru\""))
+    }
+
+    @Test
+    fun whitelistBypassRoutesRuViaProxy() {
+        val cfg = SingboxConfig.generate(vless(), mode = VpnMode.WHITELIST_BYPASS, privacy = PrivacyLevel.STANDARD)
+        assertTrue("WHITELIST_BYPASS: RU rule present", cfg.contains("\"domain_suffix\": [\".ru\""))
+        assertTrue("WHITELIST_BYPASS: foreign final outbound is direct", cfg.contains("\"final\": \"direct\""))
+    }
+
+    @Test
+    fun foreignBypassRoutesRuDirect() {
+        val cfg = SingboxConfig.generate(vless(), mode = VpnMode.FOREIGN_BYPASS, privacy = PrivacyLevel.STANDARD)
+        assertTrue("FOREIGN_BYPASS: RU rule present", cfg.contains("\"domain_suffix\": [\".ru\""))
+        assertTrue("FOREIGN_BYPASS: foreign final outbound is proxy", cfg.contains("\"final\": \"proxy\""))
+    }
+
+    @Test
+    fun privacyOffEmitsNoFragment() {
+        val cfg = SingboxConfig.generate(vless(security = "tls"), privacy = PrivacyLevel.OFF)
+        assertFalse("OFF: no TLS fragment", cfg.contains("\"fragment\": true"))
     }
 }
