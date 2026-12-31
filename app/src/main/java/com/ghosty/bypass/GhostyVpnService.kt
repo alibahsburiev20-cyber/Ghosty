@@ -152,7 +152,7 @@ class GhostyVpnService : VpnService() {
      * Re-fetches the public subscriptions and re-probes them, saving the fresh working set.
      * Runs on a background dispatcher so the probe never blocks the supervisor loop.
      */
-    private suspend fun refreshCandidates(mode: VpnMode, privacy: PrivacyLevel): List<ProxyConfig> =
+    private suspend fun refreshCandidates(mode: VpnMode, privacy: PrivacyLevel): MutableList<ProxyConfig> =
         withContext(Dispatchers.IO) {
             val prefs = Prefs(this@GhostyVpnService)
             var all = runCatching { SubscriptionManager.fetch() }.getOrDefault(emptyList())
@@ -165,7 +165,7 @@ class GhostyVpnService : VpnService() {
                 prefs.subscriptionRaw = partial.joinToString("\n") { it.raw }
             }
             prefs.subscriptionRaw = found.joinToString("\n") { it.raw }
-            found.sortedBy { if (it.id == chosen) 0 else 1 }
+            found.sortedBy { if (it.id == chosen) 0 else 1 }.toMutableList()
         }
 
     private fun loadEmbeddedNodes(): List<ProxyConfig> = runCatching {
