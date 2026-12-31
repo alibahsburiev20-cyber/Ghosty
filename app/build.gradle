@@ -74,7 +74,10 @@ tasks.register('fetchNativeLibs') {
             if (target.exists() && target.length() > 0) return
             def part = new File(target.path + '.part')
             var lastError = null
-            [url] + mirrors.collect { it + url }.each { src ->
+            // for-loop (not .each): a `return` here exits this download closure,
+            // stopping mirror iteration once one source succeeds.
+            def sources = [url] + mirrors.collect { it + url }
+            for (src in sources) {
                 try {
                     new URL(src).withInputStream { input ->
                         part.withOutputStream { output -> output << input }
