@@ -22,7 +22,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.TimeUnit
 
@@ -95,29 +97,80 @@ class GhostyVpnService : VpnService() {
         return START_NOT_STICKY
     }
 
-    private fun connect(nodes: List<ProxyConfig>, mode: VpnMode, privacy: PrivacyLevel) {
+    /**
+     * Supervisor loop: keeps the tunnel up forever. Holds a healthy node, and on death
+     * (or failure) instantly tries the next candidate. When the candidate queue runs out
+     * it re-discovers fresh working servers in the background and keeps switching. This is
+     * the background auto-failover: the user never has to disconnect/reconnect.
+     */
+    private suspend fun connect(initial: List<ProxyConfig>, mode: VpnMode, privacy: PrivacyLevel) {
         val bin = CoreLauncher.prepare(this)
-        for ((index, node) in nodes.withIndex()) {
+        var queue = initial.toMutableList()
+        while (!stopping) {
+            if (queue.isEmpty()) {
+                // No candidates left: hunt for fresh working servers in the background.
+                report(false, "Проверка: поиск новых рабочих серверов…")
+                queue = refreshCandidates(mode, privacy)
+                if (queue.isEmpty()) {
+                    // Nothing found yet — wait a bit and try again instead of spinning.
+                    delay(15_000)
+                    continue
+                }
+            }
+            val node = queue.removeAt(0)
             if (stopping) return
-            report(false, "Проверка: сервер ${index + 1} из ${nodes.size}…")
+            report(false, "Проверка: переключение на ${node.name}…")
+            // Blocks while the node is healthy; returns true once it held (then died),
+            // false if it never came up. Either way the dead node is gone from the queue.
+            startAndHold(bin, node, mode, privacy)
+            // Small grace period to avoid hammering the next node right after a death.
+            delay(800)
+        }
+    }
 
-            val cfg = CoreLauncher.writeConfig(this, node, mode, privacy, SingboxConfig.SOCKS_PORT)
-            val proc = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
-                .directory(filesDir)
-                .redirectErrorStream(true)
-                .redirectOutput(File(filesDir, "singbox.log"))
-                .start()
-            process = proc
-
+    /** Starts sing-box for [node] and holds it while healthy. Returns when it dies or fails. */
+    private fun startAndHold(bin: File, node: ProxyConfig, mode: VpnMode, privacy: PrivacyLevel) {
+        val cfg = CoreLauncher.writeConfig(this, node, mode, privacy, SingboxConfig.SOCKS_PORT)
+        val proc = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
+            .directory(filesDir)
+            .redirectErrorStream(true)
+            .redirectOutput(File(filesDir, "singbox.log"))
+            .start()
+        process = proc
+        try {
             if (Socks5Probe.waitForPort("127.0.0.1", SingboxConfig.SOCKS_PORT, 3000) && works() && openTunnel()) {
                 report(true, null)
                 watch(proc)
             }
-            proc.destroy()
-            proc.waitFor(2, TimeUnit.SECONDS)
+        } finally {
+            runCatching { proc.destroy() }
+            runCatching { proc.waitFor(2, TimeUnit.SECONDS) }
         }
-        if (!stopping) shutdown("Ни один сервер не ответил — нажмите «Обновить узлы»")
     }
+
+    /**
+     * Re-fetches the public subscriptions and re-probes them, saving the fresh working set.
+     * Runs on a background dispatcher so the probe never blocks the supervisor loop.
+     */
+    private suspend fun refreshCandidates(mode: VpnMode, privacy: PrivacyLevel): List<ProxyConfig> =
+        withContext(Dispatchers.IO) {
+            val prefs = Prefs(this@GhostyVpnService)
+            var all = runCatching { SubscriptionManager.fetch() }.getOrDefault(emptyList())
+            if (all.isEmpty()) all = loadEmbeddedNodes()
+            val chosen = prefs.selectedConfigId
+            val found = NodeProber.probeWorking(
+                applicationContext, all, privacy, wanted = 30, totalTimeoutMs = 120_000
+            ) { partial ->
+                // Keep the saved list live so the next refresh starts from a warm base.
+                prefs.subscriptionRaw = partial.joinToString("\n") { it.raw }
+            }
+            prefs.subscriptionRaw = found.joinToString("\n") { it.raw }
+            found.sortedBy { if (it.id == chosen) 0 else 1 }
+        }
+
+    private fun loadEmbeddedNodes(): List<ProxyConfig> = runCatching {
+        assets.open("nodes.txt").bufferedReader().use { SubscriptionParser.parse(it.readText()) }
+    }.getOrDefault(emptyList())
 
     private fun works(): Boolean =
         runCatching { NodeProber.httpThroughProxy(SingboxConfig.SOCKS_PORT, 6000) }.getOrNull() != null
