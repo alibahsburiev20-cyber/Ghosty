@@ -14,30 +14,42 @@ import java.net.URL
 
 /** Public feeds are candidate sources; Ghosty independently probes candidates before saving. */
 object SubscriptionManager {
-    private const val MAX_PUBLIC_CONFIGS = 500
-    private const val REPO = "igareck/vpn-configs-for-russia"
+    private const val MAX_PUBLIC_CONFIGS = 600
 
-    private val FILES = listOf(
-        "BLACK_VLESS_RUS_mobile.txt",
-        "Vless-Reality-White-Lists-Rus-Mobile.txt",
-        "BLACK_SS+All_RUS.txt"
+    private class Feed(val repo: String, val path: String)
+
+    // Auto-collectors on GitHub; all of them were being updated on 2026-12-31.
+    private val FEEDS = listOf(
+        Feed("igareck/vpn-configs-for-russia", "BLACK_VLESS_RUS_mobile.txt"),
+        Feed("igareck/vpn-configs-for-russia", "Vless-Reality-White-Lists-Rus-Mobile.txt"),
+        Feed("igareck/vpn-configs-for-russia", "BLACK_SS+All_RUS.txt"),
+        Feed("kort0881/vpn-checker-backend", "checked/RU_Best/ru_white_all_BLACK.txt"),
+        Feed("kort0881/vpn-checker-backend", "checked/RU_Best/ru_white_all_WHITE.txt"),
+        Feed("zieng2/wl", "vless_lite.txt"),
+        Feed("zieng2/wl", "vless_universal.txt"),
+        Feed("morpheusadam/v2ray-config", "subs/bundles/verified.txt"),
+        Feed("0xRadikal/Free-v2ray-Configs", "top100.txt")
     )
 
     /** Downloads all feeds at once. Blocking: call from a background thread. */
     fun fetch(): List<ProxyConfig> = runBlocking(Dispatchers.IO) {
+        val lists = FEEDS.map { feed -> async { fetchFeed(feed) } }.awaitAll()
         val merged = LinkedHashMap<String, ProxyConfig>()
-        FILES.map { file -> async { fetchFile(file) } }
-            .awaitAll()
-            .flatten()
-            .forEach { merged.putIfAbsent(it.id, it) }
+        // One from each feed in turn, so that a large feed cannot fill the whole limit.
+        val longest = lists.maxOfOrNull { it.size } ?: 0
+        for (index in 0 until longest) {
+            for (list in lists) {
+                list.getOrNull(index)?.let { merged.putIfAbsent(it.id, it) }
+            }
+        }
         merged.values.take(MAX_PUBLIC_CONFIGS)
     }
 
-    private fun fetchFile(file: String): List<ProxyConfig> {
+    private fun fetchFeed(feed: Feed): List<ProxyConfig> {
         // The CDN mirror is used when GitHub itself cannot be reached.
         val urls = listOf(
-            "https://raw.githubusercontent.com/$REPO/refs/heads/main/$file",
-            "https://cdn.jsdelivr.net/gh/$REPO@main/$file"
+            "https://raw.githubusercontent.com/${feed.repo}/refs/heads/main/${feed.path}",
+            "https://cdn.jsdelivr.net/gh/${feed.repo}@main/${feed.path}"
         )
         for (url in urls) {
             val parsed = runCatching { fetchSource(url) }.getOrDefault(emptyList())
