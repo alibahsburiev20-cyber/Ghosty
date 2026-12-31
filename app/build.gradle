@@ -58,14 +58,37 @@ tasks.register('fetchNativeLibs') {
         def jni = file('src/main/jniLibs')
         def tmp = new File(buildDir, 'native')
         tmp.mkdirs()
+        // Try the direct GitHub URL first, then GitHub proxy mirrors. The
+        // release CDN (release-assets.githubusercontent.com) is frequently
+        // blocked or throttled, especially in RU; mirrors let the build still
+        // fetch the native binaries so they can be bundled into the APK.
+        def mirrors = [
+            'https://gh-proxy.com/',
+            'https://ghproxy.net/',
+            'https://mirror.ghproxy.com/',
+            'https://gh.api.99988866.xyz/',
+            'https://ghps.cc/',
+            'https://gh.llkk.cc/'
+        ]
         def download = { String url, File target ->
-            if (!target.exists()) {
-                def part = new File(target.path + '.part')
-                new URL(url).withInputStream { input ->
-                    part.withOutputStream { output -> output << input }
+            if (target.exists() && target.length() > 0) return
+            def part = new File(target.path + '.part')
+            var lastError = null
+            [url] + mirrors.collect { it + url }.each { src ->
+                try {
+                    new URL(src).withInputStream { input ->
+                        part.withOutputStream { output -> output << input }
+                    }
+                    if (part.length() > 0) {
+                        part.renameTo(target)
+                        return
+                    }
+                } catch (Exception e) {
+                    lastError = e
+                    part.delete()
                 }
-                if (!part.renameTo(target)) throw new GradleException("Cannot save ${target}")
             }
+            throw new GradleException("Cannot download ${url}: ${lastError}")
         }
 
         def aar = new File(tmp, "hev-${hevVersion}.aar")
