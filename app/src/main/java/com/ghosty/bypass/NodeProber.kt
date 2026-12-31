@@ -5,104 +5,81 @@ import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.Socks5Probe
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
+import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import java.io.DataInputStream
 import java.io.File
 import java.net.InetSocketAddress
 import java.net.Socket
-import java.util.Collections
 import java.util.concurrent.atomic.AtomicInteger
 
 /** Real sing-box outbound probes. */
 object NodeProber {
-    @Volatile
-    var lastProbeTimedOut: Boolean = false
-        private set
-
     private const val CHECK_HOST = "www.gstatic.com"
 
     private val portCursor = AtomicInteger(20000)
     private fun nextPort(): Int = 20000 + ((portCursor.getAndIncrement() - 20000) % 40000)
 
-    /** Test every candidate and return all that pass, sorted by measured latency. */
+    /**
+     * Returns up to [wanted] working nodes, fastest first. [onFound] is called from a
+     * background thread each time another node passes, so the UI does not wait for the end.
+     */
     suspend fun probeWorking(
         context: Context,
         configs: List<ProxyConfig>,
         antiDpi: AntiDpiSettings,
-        maxConcurrent: Int = 12,
-        perNodeTimeoutMs: Long = 5000,
-        totalTimeoutMs: Long = 300000
+        wanted: Int = 30,
+        totalTimeoutMs: Long = 90_000,
+        onFound: (List<ProxyConfig>) -> Unit = {}
     ): List<ProxyConfig> {
         if (configs.isEmpty()) return emptyList()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val semaphore = Semaphore(maxConcurrent)
-        val passed = Collections.synchronizedList(mutableListOf<Pair<Long, ProxyConfig>>())
+        // A plain TCP connect is cheap and weeds out dead servers before sing-box is started.
+        val reachability = Semaphore(48)
+        val probes = Semaphore(10)
+        val passed = mutableListOf<Pair<Long, ProxyConfig>>()
+        fun sorted() = passed.sortedBy { it.first }.map { it.second }
+        val enough = CompletableDeferred<Unit>()
         val jobs = configs.map { config ->
             scope.launch {
-                semaphore.acquire()
-                try {
-                    val latency = probeNode(context, config, antiDpi, nextPort(), perNodeTimeoutMs)
-                    if (latency != null) passed.add(latency to config)
-                } finally {
-                    semaphore.release()
+                if (!reachability.withPermit { tcpOpen(config) }) return@launch
+                probes.withPermit {
+                    if (enough.isCompleted) return@withPermit
+                    val latency = probeNode(context, config, antiDpi, nextPort(), 5000) ?: return@withPermit
+                    synchronized(passed) {
+                        if (passed.size < wanted) {
+                            passed.add(latency to config)
+                            onFound(sorted())
+                        }
+                        if (passed.size >= wanted) enough.complete(Unit)
+                    }
                 }
             }
         }
-        val completed = try {
-            withTimeoutOrNull(totalTimeoutMs) {
-                jobs.joinAll()
-                true
-            } ?: false
+        scope.launch {
+            jobs.joinAll()
+            enough.complete(Unit)
+        }
+        try {
+            withTimeoutOrNull(totalTimeoutMs) { enough.await() }
         } finally {
-            jobs.forEach { it.cancel() }
             scope.cancel()
         }
-        lastProbeTimedOut = !completed
-        return synchronized(passed) { passed.sortedBy { it.first }.map { it.second } }
+        return synchronized(passed) { sorted() }
     }
 
-    /** Fast connection path: stop when the first working node is found. */
-    suspend fun probeAll(
-        context: Context,
-        configs: List<ProxyConfig>,
-        antiDpi: AntiDpiSettings,
-        maxConcurrent: Int = 8,
-        perNodeTimeoutMs: Long = 5000,
-        totalTimeoutMs: Long = 60000
-    ): ProxyConfig? {
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        val semaphore = Semaphore(maxConcurrent)
-        val winner = MutableStateFlow<ProxyConfig?>(null)
-        val jobs = configs.map { config ->
-            scope.launch {
-                semaphore.acquire()
-                try {
-                    if (winner.value != null) return@launch
-                    val latency = probeNode(context, config, antiDpi, nextPort(), perNodeTimeoutMs)
-                    if (latency != null) winner.compareAndSet(null, config)
-                } finally {
-                    semaphore.release()
-                }
-            }
-        }
-        val best = try {
-            withTimeoutOrNull(totalTimeoutMs) { winner.first { it != null } }
-        } finally {
-            jobs.forEach { it.cancel() }
-            scope.cancel()
-        }
-        return best
-    }
+    private fun tcpOpen(config: ProxyConfig): Boolean = runCatching {
+        Socket().use { it.connect(InetSocketAddress(config.server, config.port), 2000) }
+    }.isSuccess
 
     private suspend fun probeNode(
         context: Context,
@@ -146,7 +123,7 @@ object NodeProber {
      * A successful CONNECT reply alone proves nothing: sing-box sends it before it dials
      * the node, because it has to read the first bytes in order to sniff them.
      */
-    private fun httpThroughProxy(socksPort: Int, timeoutMs: Long): Long? {
+    internal fun httpThroughProxy(socksPort: Int, timeoutMs: Long): Long? {
         val start = System.nanoTime()
         return Socket().use { socket ->
             socket.connect(InetSocketAddress("127.0.0.1", socksPort), 1000)

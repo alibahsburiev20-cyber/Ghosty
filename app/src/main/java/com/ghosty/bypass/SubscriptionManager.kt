@@ -5,46 +5,51 @@ import com.ghosty.bypass.core.AntiDpiSettings
 import com.ghosty.bypass.core.ConfigValidator
 import com.ghosty.bypass.core.ProxyConfig
 import com.ghosty.bypass.core.SubscriptionParser
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.runBlocking
 import java.net.HttpURLConnection
 import java.net.URL
 
 /** Public feeds are candidate sources; Ghosty independently probes candidates before saving. */
 object SubscriptionManager {
     private const val MAX_PUBLIC_CONFIGS = 500
-    private const val IGARECK = "https://raw.githubusercontent.com/igareck/vpn-configs-for-russia/refs/heads/main"
+    private const val REPO = "igareck/vpn-configs-for-russia"
 
-    // Order matters: once the limit is reached, later sources are not read.
-    private val DEFAULT_SOURCES = listOf(
-        "$IGARECK/Vless-Reality-White-Lists-Rus-Mobile.txt",
-        "$IGARECK/BLACK_VLESS_RUS_mobile.txt",
-        "$IGARECK/BLACK_SS+All_RUS.txt",
-        "https://radarhub.top/v2ray.txt",
-        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200.txt",
-        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top100-vless.txt",
-        "https://raw.githubusercontent.com/imnocrew/vpn-configs/master/top200-ss.txt",
-        "https://raw.githubusercontent.com/morpheusadam/v2ray-config/main/subs/bundles/verified.txt"
+    private val FILES = listOf(
+        "BLACK_VLESS_RUS_mobile.txt",
+        "Vless-Reality-White-Lists-Rus-Mobile.txt",
+        "BLACK_SS+All_RUS.txt"
     )
 
-    /** Fetch up to 500 unique configurations supported by Ghosty's current sing-box adapter. */
-    fun fetch(): List<ProxyConfig> {
+    /** Downloads all feeds at once. Blocking: call from a background thread. */
+    fun fetch(): List<ProxyConfig> = runBlocking(Dispatchers.IO) {
         val merged = LinkedHashMap<String, ProxyConfig>()
-        for (source in DEFAULT_SOURCES) {
-            val parsed = runCatching { fetchSource(source) }.getOrDefault(emptyList())
-            for (config in parsed) {
-                merged.putIfAbsent(config.id, config)
-                if (merged.size >= MAX_PUBLIC_CONFIGS) break
-            }
-            if (merged.size >= MAX_PUBLIC_CONFIGS) break
-        }
-        return merged.values.toList()
+        FILES.map { file -> async { fetchFile(file) } }
+            .awaitAll()
+            .flatten()
+            .forEach { merged.putIfAbsent(it.id, it) }
+        merged.values.take(MAX_PUBLIC_CONFIGS)
     }
 
-    fun fetch(url: String): List<ProxyConfig> = fetchSource(url).take(MAX_PUBLIC_CONFIGS)
+    private fun fetchFile(file: String): List<ProxyConfig> {
+        // The CDN mirror is used when GitHub itself cannot be reached.
+        val urls = listOf(
+            "https://raw.githubusercontent.com/$REPO/refs/heads/main/$file",
+            "https://cdn.jsdelivr.net/gh/$REPO@main/$file"
+        )
+        for (url in urls) {
+            val parsed = runCatching { fetchSource(url) }.getOrDefault(emptyList())
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
+    }
 
     private fun fetchSource(url: String): List<ProxyConfig> {
         val connection = (URL(url).openConnection() as HttpURLConnection).apply {
-            connectTimeout = 12_000
-            readTimeout = 25_000
+            connectTimeout = 5_000
+            readTimeout = 8_000
             instanceFollowRedirects = true
             setRequestProperty("User-Agent", "Ghosty/1.0 Android")
         }
