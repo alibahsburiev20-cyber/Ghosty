@@ -145,20 +145,26 @@ class SingboxConfigTest {
     fun standardModeTunnelsEverything() {
         val cfg = SingboxConfig.generate(vless(), mode = VpnMode.STANDARD, privacy = PrivacyLevel.STANDARD)
         assertTrue("STANDARD: all traffic final outbound is proxy", cfg.contains("\"final\": \"proxy\""))
-        assertFalse("STANDARD: no RU-specific rule needed", cfg.contains("\"domain_suffix\": [\".ru\""))
+        // STANDARD has no per-RU routing rule (the DNS block always carries a .ru rule).
+        assertFalse("STANDARD: RU must not be force-proxied",
+            cfg.contains("\"domain_suffix\": [\".ru\", \".su\", \".xn--p1ai\"], \"outbound\": \"proxy\""))
+        assertFalse("STANDARD: RU must not be force-directed",
+            cfg.contains("\"domain_suffix\": [\".ru\", \".su\", \".xn--p1ai\"], \"outbound\": \"direct\""))
     }
 
     @Test
     fun whitelistBypassRoutesRuViaProxy() {
         val cfg = SingboxConfig.generate(vless(), mode = VpnMode.WHITELIST_BYPASS, privacy = PrivacyLevel.STANDARD)
-        assertTrue("WHITELIST_BYPASS: RU rule present", cfg.contains("\"domain_suffix\": [\".ru\""))
+        assertTrue("WHITELIST_BYPASS: RU forced through proxy",
+            cfg.contains("\"domain_suffix\": [\".ru\", \".su\", \".xn--p1ai\"], \"outbound\": \"proxy\""))
         assertTrue("WHITELIST_BYPASS: foreign final outbound is direct", cfg.contains("\"final\": \"direct\""))
     }
 
     @Test
     fun foreignBypassRoutesRuDirect() {
         val cfg = SingboxConfig.generate(vless(), mode = VpnMode.FOREIGN_BYPASS, privacy = PrivacyLevel.STANDARD)
-        assertTrue("FOREIGN_BYPASS: RU rule present", cfg.contains("\"domain_suffix\": [\".ru\""))
+        assertTrue("FOREIGN_BYPASS: RU forced direct",
+            cfg.contains("\"domain_suffix\": [\".ru\", \".su\", \".xn--p1ai\"], \"outbound\": \"direct\""))
         assertTrue("FOREIGN_BYPASS: foreign final outbound is proxy", cfg.contains("\"final\": \"proxy\""))
     }
 
