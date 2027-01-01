@@ -25,8 +25,13 @@ import java.net.URL
  */
 object SubscriptionManager {
     private const val MAX_PUBLIC_CONFIGS = 2000
+    private const val CACHE_TTL_MS = 5 * 60_000L
 
-    private class Feed(val repo: String, val path: String)
+    @Volatile private var cached: List<ProxyConfig> = emptyList()
+    @Volatile private var cachedAt = 0L
+    @Volatile private var cachedWhitelist = false
+
+    private class Feed(val repo: String, val path: String, val whitelist: Boolean = false)
 
     // --- GitHub-hosted auto-updated collectors (raw.githubusercontent.com) ---
     private val FEEDS = listOf(
@@ -34,9 +39,9 @@ object SubscriptionManager {
         Feed("igareck/vpn-configs-for-russia", "BLACK_VLESS_RUS_mobile.txt"),
         Feed("igareck/vpn-configs-for-russia", "BLACK_VLESS_RUS.txt"),
         Feed("igareck/vpn-configs-for-russia", "BLACK_SS+All_RUS.txt"),
-        Feed("igareck/vpn-configs-for-russia", "Vless-Reality-White-Lists-Rus-Mobile.txt"),
-        Feed("igareck/vpn-configs-for-russia", "WHITE-CIDR-RU-all.txt"),
-        Feed("igareck/vpn-configs-for-russia", "WHITE-SNI-RU-all.txt"),
+        Feed("igareck/vpn-configs-for-russia", "Vless-Reality-White-Lists-Rus-Mobile.txt", true),
+        Feed("igareck/vpn-configs-for-russia", "WHITE-CIDR-RU-all.txt", true),
+        Feed("igareck/vpn-configs-for-russia", "WHITE-SNI-RU-all.txt", true),
         // kort0881 — per-protocol, RU-filtered, auto-checked.
         Feed("kort0881/vpn-vless-configs-russia", "githubmirror/clean/vless.txt"),
         Feed("kort0881/vpn-vless-configs-russia", "githubmirror/clean/vmess.txt"),
@@ -45,10 +50,10 @@ object SubscriptionManager {
         Feed("kort0881/vpn-vless-configs-russia", "githubmirror/ru-sni/vless_ru.txt"),
         // kort0881 checker backend (RU best, white/black).
         Feed("kort0881/vpn-checker-backend", "checked/RU_Best/ru_white_all_BLACK.txt"),
-        Feed("kort0881/vpn-checker-backend", "checked/RU_Best/ru_white_all_WHITE.txt"),
+        Feed("kort0881/vpn-checker-backend", "checked/RU_Best/ru_white_all_WHITE.txt", true),
         // zieng2 white lists.
-        Feed("zieng2/wl", "vless_lite.txt"),
-        Feed("zieng2/wl", "vless_universal.txt"),
+        Feed("zieng2/wl", "vless_lite.txt", true),
+        Feed("zieng2/wl", "vless_universal.txt", true),
         // morpheusadam — daily rebuilt, measured subscriptions.
         Feed("morpheusadam/v2ray-config", "subs/bundles/verified.txt"),
         Feed("morpheusadam/v2ray-config", "subs/bundles/vless.txt"),
@@ -89,9 +94,21 @@ object SubscriptionManager {
         "https://raw.githubusercontent.com/10Dream/sub-mod/main/sub/base64/10ium-telegram-configs-collector-vmess"
     )
 
-    /** Downloads all feeds + direct URLs at once. Blocking: call from a background thread. */
-    fun fetch(): List<ProxyConfig> = runBlocking(Dispatchers.IO) {
-        val sources = FEEDS.map { async { fetchFeed(it) } } +
+    /**
+     * Downloads all feeds + direct URLs at once. Blocking: call from a background thread.
+     *
+     * Results are cached for [CACHE_TTL_MS], so a refresh shortly after a fetch is instant
+     * (lightning speed) while a stale cache is transparently refetched. When [useWhitelist]
+     * is true, white-list feeds are prioritized — used when the detector finds an in-RU
+     * white-list block and we need bypass-optimized nodes.
+     */
+    fun fetch(useWhitelist: Boolean = false): List<ProxyConfig> = runBlocking(Dispatchers.IO) {
+        val now = System.currentTimeMillis()
+        if (cached.isNotEmpty() && now - cachedAt < CACHE_TTL_MS && cachedWhitelist == useWhitelist)
+            return@runBlocking cached
+
+        val ordered = if (useWhitelist) FEEDS.sortedByDescending { it.whitelist } else FEEDS
+        val sources = ordered.map { async { fetchFeed(it) } } +
             DIRECT_URLS.map { async { fetchDirect(it) } }
         val lists = sources.awaitAll()
         val merged = LinkedHashMap<String, ProxyConfig>()
@@ -102,7 +119,11 @@ object SubscriptionManager {
                 list.getOrNull(index)?.let { merged.putIfAbsent(it.id, it) }
             }
         }
-        merged.values.take(MAX_PUBLIC_CONFIGS)
+        val result = merged.values.take(MAX_PUBLIC_CONFIGS)
+        cached = result
+        cachedAt = now
+        cachedWhitelist = useWhitelist
+        result
     }
 
     private fun fetchFeed(feed: Feed): List<ProxyConfig> {

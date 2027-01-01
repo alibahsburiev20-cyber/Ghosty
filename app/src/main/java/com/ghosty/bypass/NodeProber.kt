@@ -45,8 +45,8 @@ object NodeProber {
         if (configs.isEmpty()) return emptyList()
         val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
         // A plain TCP connect is cheap and weeds out dead servers before sing-box is started.
-        val reachability = Semaphore(48)
-        val probes = Semaphore(10)
+        val reachability = Semaphore(80)
+        val probes = Semaphore(16)
         val passed = mutableListOf<Pair<Long, ProxyConfig>>()
         fun sorted() = passed.sortedBy { it.first }.map { it.second }
         val enough = CompletableDeferred<Unit>()
@@ -81,6 +81,45 @@ object NodeProber {
     private fun tcpOpen(config: ProxyConfig): Boolean = runCatching {
         Socket().use { it.connect(InetSocketAddress(config.server, config.port), 2000) }
     }.isSuccess
+
+    /**
+     * Measures a single node's latency through the proxy (ms), or null if it is dead/slow.
+     * Used by the background speed monitor to decide whether another candidate is faster
+     * than the one currently in use.
+     */
+    suspend fun measureSpeed(
+        context: Context,
+        config: ProxyConfig,
+        privacy: PrivacyLevel
+    ): Long? = withContext(Dispatchers.IO) {
+        val socksPort = nextPort()
+        val cfgName = "speed-$socksPort.json"
+        val logFile = File(context.filesDir, "speed-$socksPort.log")
+        var proc: Process? = null
+        try {
+            val bin = CoreLauncher.prepare(context)
+            val cfg = CoreLauncher.writeConfig(context, config, VpnMode.STANDARD, privacy, socksPort, cfgName)
+            proc = ProcessBuilder(bin.absolutePath, "run", "-c", cfg.absolutePath)
+                .directory(context.filesDir)
+                .redirectErrorStream(true)
+                .redirectOutput(logFile)
+                .start()
+            if (!Socks5Probe.waitForPort("127.0.0.1", socksPort, 1500)) null
+            else httpThroughProxy(socksPort, 4000)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            e.printStackTrace()
+            null
+        } finally {
+            proc?.let { p ->
+                runCatching { p.destroy() }
+                runCatching { p.waitFor(1, java.util.concurrent.TimeUnit.SECONDS) }
+            }
+            File(context.filesDir, cfgName).delete()
+            logFile.delete()
+        }
+    }
 
     private suspend fun probeNode(
         context: Context,

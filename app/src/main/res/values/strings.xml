@@ -5,6 +5,7 @@
     <string name="refresh">Обновить узлы</string>
     <string name="mode_label">Режим</string>
     <string name="privacy_label">Шифрование</string>
+    <string name="auto_trigger_label">Авто-включение</string>
 
     <string-array name="mode_labels">
         <item>Просто ВПН</item>

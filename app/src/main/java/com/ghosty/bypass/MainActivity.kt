@@ -5,7 +5,9 @@ import android.net.VpnService
 import android.os.Bundle
 import android.widget.ArrayAdapter
 import android.widget.Button
+import android.widget.CompoundButton
 import android.widget.Spinner
+import android.widget.Switch
 import android.widget.TextView
 import androidx.appcompat.app.AlertDialog
 import androidx.appcompat.app.AppCompatActivity
@@ -24,6 +26,8 @@ class MainActivity : AppCompatActivity() {
     private lateinit var listText: TextView
     private lateinit var modeSpinner: Spinner
     private lateinit var privacySpinner: Spinner
+    private lateinit var autoTriggerSwitch: Switch
+    private var autoTrigger: AutoTrigger? = null
     private var configs: List<ProxyConfig> = emptyList()
     private var pendingConnect: Boolean = false
     private var refreshing: Boolean = false
@@ -75,6 +79,25 @@ class MainActivity : AppCompatActivity() {
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
+
+        // Auto-enable the VPN when a restricted/slow network is detected.
+        autoTriggerSwitch = findViewById(R.id.autoTriggerSwitch)
+        autoTriggerSwitch.isChecked = Prefs(this).autoTrigger
+        autoTriggerSwitch.setOnCheckedChangeListener { button: CompoundButton, isChecked: Boolean ->
+            Prefs(this).autoTrigger = isChecked
+            if (isChecked) {
+                autoTrigger?.stop()
+                autoTrigger = AutoTrigger(applicationContext).also { it.start() }
+            } else {
+                autoTrigger?.stop()
+                autoTrigger = null
+            }
+        }
+        if (Prefs(this).autoTrigger) {
+            autoTrigger = AutoTrigger(applicationContext).also { it.start() }
+        }
+        // Keep the working-server list fresh in the background, even when the app is closed.
+        runCatching { ServerRefreshScheduler.schedule(this) }
 
         // Servers checked earlier are usable at once; a new scan runs only on request.
         val saved = SubscriptionParser.parse(Prefs(this).subscriptionRaw ?: "")

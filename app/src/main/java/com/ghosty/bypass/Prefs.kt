@@ -29,11 +29,16 @@ class Prefs(context: Context) {
         get() = PrivacyLevel.fromKey(sp.getString(KEY_PRIVACY, PrivacyLevel.STANDARD.key) ?: PrivacyLevel.STANDARD.key)
         set(v) = sp.edit().putString(KEY_PRIVACY, v.key).apply()
 
+    var autoTrigger: Boolean
+        get() = sp.getBoolean(KEY_AUTOTRIGGER, false)
+        set(v) = sp.edit().putBoolean(KEY_AUTOTRIGGER, v).apply()
+
     companion object {
         private const val KEY_CONFIG = "selected_config"
         private const val KEY_SUB = "subscription_raw"
         private const val KEY_ANTIDPI = "antidpi_mode"
         private const val KEY_MODE = "vpn_mode"
         private const val KEY_PRIVACY = "privacy_level"
+        private const val KEY_AUTOTRIGGER = "auto_trigger"
     }
 }
