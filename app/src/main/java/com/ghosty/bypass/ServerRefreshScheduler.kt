@@ -19,7 +19,7 @@ object ServerRefreshScheduler {
             repeatInterval = 30, TimeUnit.MINUTES
         ).setConstraints(
             androidx.work.Constraints.Builder()
-                .setRequiresNetworkType(androidx.work.NetworkType.CONNECTED)
+                .setRequiredNetworkType(androidx.work.NetworkType.CONNECTED)
                 .build()
         ).build()
         WorkManager.getInstance(context).enqueueUniquePeriodicWork(
